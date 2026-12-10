@@ -6,6 +6,13 @@
 
 - Add **Forgot password?** reset links and passwordless email sign-in links, and track verified email addresses ([#8](https://github.com/guneet-xyz/drawspace/issues/8)).
 
+## [0.4.3](https://github.com/guneet-xyz/drawspace/compare/v0.4.2...v0.4.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* **release:** publish moving alias tags via direct OCI manifest PUT ([#24](https://github.com/guneet-xyz/drawspace/issues/24)) ([57b3b94](https://github.com/guneet-xyz/drawspace/commit/57b3b9445169061eb18ca155272507792dc9f77f)), closes [#20](https://github.com/guneet-xyz/drawspace/issues/20)
+
 ## [0.4.2](https://github.com/guneet-xyz/drawspace/compare/v0.4.1...v0.4.2) (2026-12-10)
 
 
