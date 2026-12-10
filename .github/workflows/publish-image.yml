@@ -254,6 +254,8 @@ jobs:
       - name: Tag the tested digests and verify the published index
         env:
           SOURCE_REVISION: ${{ needs.prepare.outputs.sha }}
+          DOCKER_USERNAME: ${{ secrets.DOCKER_USERNAME }}
+          DOCKER_PASSWORD: ${{ secrets.DOCKER_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -273,15 +275,94 @@ jobs:
             aliases+=(latest "v$minor")
             if [[ "$major" != 0 ]]; then aliases+=("v$major"); fi
           fi
-          tags=(--tag "$IMAGE:v$VERSION")
-          for alias in "${aliases[@]}"; do tags+=(--tag "$IMAGE:$alias"); done
-          docker buildx imagetools create "${tags[@]}" "${sources[@]}"
+          docker buildx imagetools create --tag "$IMAGE:v$VERSION" "${sources[@]}"
           docker buildx imagetools inspect "$IMAGE:v$VERSION" --raw > "$RUNNER_TEMP/index.json"
           jq --exit-status '
             ([.manifests[] | select(.platform.os == "linux") | .platform.architecture] | sort == ["amd64", "arm64"])
             and ([.manifests[] | select(.annotations["vnd.docker.reference.type"] == "attestation-manifest")] | length == 2)
           ' "$RUNNER_TEMP/index.json"
           index_digest=$(docker buildx imagetools inspect "$IMAGE:v$VERSION" --format '{{json .Manifest}}' | jq --exit-status --raw-output .digest)
+          media_type=$(jq --raw-output '.mediaType // "application/vnd.oci.image.index.v1+json"' "$RUNNER_TEMP/index.json")
+
+          if (( ${#aliases[@]} > 0 )); then
+            # Publish moving aliases directly via OCI manifest PUT so replacing a
+            # legacy Docker Schema 2 manifest list does not trip buildx's OCI-only HEAD probe.
+            if [[ -z "$DOCKER_USERNAME" || -z "$DOCKER_PASSWORD" ]]; then
+              echo '::error::Set DOCKER_USERNAME and DOCKER_PASSWORD in the release environment.'
+              exit 1
+            fi
+            repo=${IMAGE#"$REGISTRY"/}
+            if [[ "$repo" == "$IMAGE" || -z "$repo" ]]; then
+              echo "::error::Could not derive repository name from IMAGE='$IMAGE' and REGISTRY='$REGISTRY'."
+              exit 1
+            fi
+            challenge=$(curl --silent --show-error --dump-header - --output /dev/null "https://$REGISTRY/v2/" \
+              | tr -d '\r' \
+              | awk 'tolower($0) ~ /^www-authenticate:[[:space:]]*/ {sub(/^[^:]+:[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); val=$0} END {print val}')
+            bearer_re='^[Bb][Ee][Aa][Rr][Ee][Rr][[:space:]]+'
+            realm_re='realm="([^"]+)"'
+            service_re='service="([^"]+)"'
+            if [[ ! "$challenge" =~ $bearer_re ]]; then
+              echo '::error::Registry did not return a Bearer authentication challenge.'
+              exit 1
+            fi
+            realm=''
+            service=''
+            if [[ "$challenge" =~ $realm_re ]]; then
+              realm="${BASH_REMATCH[1]}"
+            fi
+            if [[ "$challenge" =~ $service_re ]]; then
+              service="${BASH_REMATCH[1]}"
+            fi
+            if [[ -z "$realm" ]]; then
+              echo '::error::Registry Bearer challenge did not include a realm.'
+              exit 1
+            fi
+            token_args=(--silent --show-error --fail --get --config - --data-urlencode "scope=repository:$repo:pull,push")
+            if [[ -n "$service" ]]; then
+              token_args+=(--data-urlencode "service=$service")
+            fi
+            basic_auth=$(printf '%s:%s' "$DOCKER_USERNAME" "$DOCKER_PASSWORD" | base64 | tr -d '\n')
+            token=$(printf 'header = "Authorization: Basic %s"\n' "$basic_auth" \
+              | curl "${token_args[@]}" "$realm" \
+              | jq --exit-status --raw-output '(.token // .access_token) | select(type == "string" and length > 0)')
+            unset basic_auth
+            echo "::add-mask::$token"
+
+            for alias in "${aliases[@]}"; do
+              headers_file="$RUNNER_TEMP/put-$alias.headers"
+              body_file="$RUNNER_TEMP/put-$alias.body"
+              http_status=$(printf '%s\n' "$token" \
+                | jq --raw-input --raw-output '"header = " + ("Authorization: Bearer " + . | @json)' \
+                | curl --silent --show-error --config - \
+                    --request PUT \
+                    --header "Content-Type: $media_type" \
+                    --data-binary "@$RUNNER_TEMP/index.json" \
+                    --dump-header "$headers_file" \
+                    --output "$body_file" \
+                    --write-out '%{http_code}' \
+                    "https://$REGISTRY/v2/$repo/manifests/$alias")
+              if [[ "$http_status" != 200 && "$http_status" != 201 && "$http_status" != 202 ]]; then
+                echo "::error::Failed to publish alias tag '$alias' (HTTP $http_status)."
+                cat "$body_file" >&2
+                exit 1
+              fi
+              put_digest=$(tr -d '\r' < "$headers_file" \
+                | awk 'tolower($0) ~ /^docker-content-digest:[[:space:]]*/ {sub(/^[^:]+:[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); val=$0} END {print val}')
+              if [[ "$put_digest" != "$index_digest" ]]; then
+                echo "::error::Registry returned digest '$put_digest' for alias '$alias', expected '$index_digest'."
+                exit 1
+              fi
+              resolved_digest=$(docker buildx imagetools inspect "$IMAGE:$alias" --format '{{json .Manifest}}' \
+                | jq --exit-status --raw-output .digest)
+              if [[ "$resolved_digest" != "$index_digest" ]]; then
+                echo "::error::Alias '$alias' resolved to '$resolved_digest', expected '$index_digest'."
+                exit 1
+              fi
+            done
+            unset token
+          fi
+
           {
             echo '## Published Drawspace image'
             echo "- Image: \`$IMAGE:v$VERSION@$index_digest\`"
