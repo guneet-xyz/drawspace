@@ -6,6 +6,13 @@
 
 - Add **Forgot password?** reset links and passwordless email sign-in links, and track verified email addresses ([#8](https://github.com/guneet-xyz/drawspace/issues/8)).
 
+## [0.4.2](https://github.com/guneet-xyz/drawspace/compare/v0.4.1...v0.4.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **deps:** resolve vulnerable dependencies ([#22](https://github.com/guneet-xyz/drawspace/issues/22)) ([3f9a5c7](https://github.com/guneet-xyz/drawspace/commit/3f9a5c72879801c4bcfa679b3c750c95f11b2946)), closes [#21](https://github.com/guneet-xyz/drawspace/issues/21)
+
 ## [0.4.1](https://github.com/guneet-xyz/drawspace/compare/v0.4.0...v0.4.1) (2026-11-16)
 
 
