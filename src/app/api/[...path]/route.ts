@@ -218,6 +218,7 @@ async function handle(
           return ok()
         }
         if (action === "confirm") {
+          await rateLimit(`email-confirm:${purpose}`, 30, 900)
           let user
           if (purpose === "password_reset") {
             const data = z

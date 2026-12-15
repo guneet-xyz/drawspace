@@ -31,6 +31,10 @@ vi.mock("@/lib/auth", () => ({
   createSession: vi.fn(),
   SESSION_COOKIE: "drawspace_session",
 }))
+vi.mock("@/lib/crypto", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/crypto")>()
+  return { ...actual, hashPassword: vi.fn(actual.hashPassword) }
+})
 vi.mock("@/lib/mail", () => ({ mailEnabled: vi.fn(), sendEmail: vi.fn() }))
 
 const origin = "http://localhost:3314"
@@ -100,11 +104,13 @@ async function requestLink(
   )
 }
 
-beforeEach(() => {
+beforeEach(async () => {
   vi.stubEnv("APP_URL", origin)
   vi.mocked(createSession).mockReset()
+  vi.mocked(hashPassword).mockClear()
   vi.mocked(mailEnabled).mockReset().mockReturnValue(true)
   vi.mocked(sendEmail).mockReset().mockResolvedValue(undefined)
+  await sql`DELETE FROM rate_limits WHERE key LIKE 'email-confirm:%'`
 })
 afterEach(() => vi.unstubAllEnvs())
 afterAll(async () => {
@@ -184,11 +190,13 @@ describe("password reset", () => {
     const existing = await user()
     const signIn = await requestLink("email-sign-in", existing.email)
     const value = await requestLink("password-reset", existing.email)
+    vi.mocked(hashPassword).mockClear()
     const weak = await post("auth/password-reset/confirm", {
       token: value,
       password: "short",
     })
     expect(weak.status).toBe(400)
+    expect(hashPassword).not.toHaveBeenCalled()
     expect(await getEmailLink("password_reset", value)).not.toBeNull()
 
     const response = await post("auth/password-reset/confirm", {
@@ -196,6 +204,7 @@ describe("password reset", () => {
       password: "brand-new-password",
     })
     expect(response.status).toBe(200)
+    expect(hashPassword).toHaveBeenCalledTimes(1)
     expect(createSession).toHaveBeenCalledWith(existing.id)
     const after = await account(existing.id)
     expect(
@@ -206,11 +215,13 @@ describe("password reset", () => {
     expect(after.email_verified_at).not.toBeNull()
     expect(await getEmailLink("sign_in", signIn)).toBeNull()
 
+    vi.mocked(hashPassword).mockClear()
     const replay = await post("auth/password-reset/confirm", {
       token: value,
       password: "another-new-password",
     })
     expect(replay.status).toBe(400)
+    expect(hashPassword).not.toHaveBeenCalled()
   })
 
   it("lets a Discord-only account add a password", async () => {
@@ -227,13 +238,14 @@ describe("password reset", () => {
     expect((await account(existing.id)).password_hash).not.toBeNull()
   })
 
-  it("rejects superseded, expired and wrong-purpose links", async () => {
+  it("rejects invalid, superseded, expired and wrong-purpose links without hashing", async () => {
     const existing = await user()
     const first = await requestLink("password-reset", existing.email)
     const second = await requestLink("password-reset", existing.email)
     const signIn = await requestLink("email-sign-in", existing.email)
     await sql`UPDATE email_tokens SET expires_at = now() - interval '1 second' WHERE token_hash = ${hashToken(second)}`
-    for (const value of [first, second, signIn])
+    vi.mocked(hashPassword).mockClear()
+    for (const value of ["not-a-token", token(), first, second, signIn])
       expect(
         (
           await post("auth/password-reset/confirm", {
@@ -242,6 +254,7 @@ describe("password reset", () => {
           })
         ).status,
       ).toBe(400)
+    expect(hashPassword).not.toHaveBeenCalled()
     expect(
       await verifyPassword(
         oldPassword,
@@ -249,6 +262,52 @@ describe("password reset", () => {
       ),
     ).toBe(true)
     expect(createSession).not.toHaveBeenCalled()
+  })
+})
+
+describe("confirmation rate limiting", () => {
+  it("rate-limits password reset confirmation with a bounded per-purpose bucket", async () => {
+    for (let i = 0; i < 30; i++)
+      expect(
+        (
+          await post("auth/password-reset/confirm", {
+            token: token(),
+            password: "brand-new-password",
+          })
+        ).status,
+      ).toBe(400)
+    expect(hashPassword).not.toHaveBeenCalled()
+    expect(
+      (
+        await post("auth/password-reset/confirm", {
+          token: token(),
+          password: "brand-new-password",
+        })
+      ).status,
+    ).toBe(429)
+    expect(hashPassword).not.toHaveBeenCalled()
+    const rows = await sql<{ key: string }[]>`
+      SELECT key FROM rate_limits WHERE key LIKE 'email-confirm:%'
+    `
+    expect(rows.map((row) => row.key)).toEqual(["email-confirm:password_reset"])
+    // Separate purpose bucket remains unaffected.
+    expect(
+      (await post("auth/email-sign-in/confirm", { token: token() })).status,
+    ).toBe(400)
+  })
+
+  it("rate-limits email sign-in confirmation with a bounded per-purpose bucket", async () => {
+    for (let i = 0; i < 30; i++)
+      expect(
+        (await post("auth/email-sign-in/confirm", { token: token() })).status,
+      ).toBe(400)
+    expect(
+      (await post("auth/email-sign-in/confirm", { token: token() })).status,
+    ).toBe(429)
+    const rows = await sql<{ key: string }[]>`
+      SELECT key FROM rate_limits WHERE key LIKE 'email-confirm:%'
+    `
+    expect(rows.map((row) => row.key)).toEqual(["email-confirm:sign_in"])
   })
 })
 
