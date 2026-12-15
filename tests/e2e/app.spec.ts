@@ -380,10 +380,34 @@ test("signup UI and drawing editor save a renamed template", async ({
   await expect(page.getByLabel("Drawing title")).toHaveValue(
     "Renamed browser sketch",
   )
+  const thumbnailResponsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes(`/api/drawings/${drawingId}/thumbnail?v=`) &&
+      response.request().method() === "GET",
+  )
   await page.getByRole("button", { name: "Back to drawings" }).click()
   await expect(
     page.getByRole("link", { name: "Renamed browser sketch", exact: true }),
   ).toBeVisible()
+  const cardImg = page
+    .getByRole("link", { name: "Open Renamed browser sketch" })
+    .locator("img")
+  await cardImg.scrollIntoViewIfNeeded()
+  await expect(cardImg).toBeVisible()
+  await expect(cardImg).toHaveAttribute(
+    "src",
+    new RegExp(`^/api/drawings/${drawingId}/thumbnail\\?v=\\d+$`),
+  )
+  const thumbnailResponse = await thumbnailResponsePromise
+  expect(thumbnailResponse.status()).toBe(200)
+  expect(thumbnailResponse.headers()["content-type"]).toContain("image/png")
+  await expect
+    .poll(() =>
+      cardImg.evaluate(
+        (img: HTMLImageElement) => img.complete && img.naturalWidth > 0,
+      ),
+    )
+    .toBe(true)
 })
 
 test("guest canvas persists locally without a session", async ({ page }) => {
