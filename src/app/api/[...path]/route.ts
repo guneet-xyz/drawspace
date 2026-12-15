@@ -328,6 +328,7 @@ async function handle(
           return ok(await getMembers(id))
         }
         if (method === "POST") {
+          await rateLimit(`members:${user.id}`, 10, 900)
           const data = z
             .object({ email: emailSchema, role: roleSchema })
             .parse(await body(req))
