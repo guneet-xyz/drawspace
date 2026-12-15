@@ -6,6 +6,14 @@
 
 - Add **Forgot password?** reset links and passwordless email sign-in links, and track verified email addresses ([#8](https://github.com/guneet-xyz/drawspace/issues/8)).
 
+## [0.5.0](https://github.com/guneet-xyz/drawspace/compare/v0.4.4...v0.5.0) (2026-12-15)
+
+
+### Features
+
+* **ui:** add Drawspace favicon and web manifest kit ([#45](https://github.com/guneet-xyz/drawspace/issues/45)) ([5780824](https://github.com/guneet-xyz/drawspace/commit/57808244267b43802708b7caf76580cf76f1cb4d))
+* **ui:** sync in-app brand logo with Bezier Anchor Monogram ([#48](https://github.com/guneet-xyz/drawspace/issues/48)) ([0379390](https://github.com/guneet-xyz/drawspace/commit/0379390e544712c53a67bb069c4f65536855e440))
+
 ## [0.4.4](https://github.com/guneet-xyz/drawspace/compare/v0.4.3...v0.4.4) (2026-12-15)
 
 
