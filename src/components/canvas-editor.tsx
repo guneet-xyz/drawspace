@@ -4,6 +4,7 @@ import {
   Excalidraw,
   exportToBlob,
   exportToSvg,
+  getSceneVersion,
   restore,
   serializeAsJSON,
 } from "@excalidraw/excalidraw"
@@ -44,6 +45,13 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { api, ApiError, json } from "@/lib/api-client"
+import {
+  AUTOSAVE_DEBOUNCE_MS,
+  buildRecoveryPayload,
+  buildSavePayload,
+  computeSceneFingerprint,
+  RECOVERY_DEBOUNCE_MS,
+} from "@/lib/canvas-sync"
 import type { Scene } from "@/lib/types"
 import { sceneSchema } from "@/lib/validation"
 
@@ -147,49 +155,172 @@ export default function CanvasEditor(props: EditorProps) {
   const [staleRecovery, setStaleRecovery] = useState(initial.staleRecovery)
   const [exporting, setExporting] = useState(false)
   const canvas = useRef<ExcalidrawImperativeAPI | null>(null)
-  const latest = useRef({ scene: initial.scene, title: initial.title })
+  const latestTitle = useRef(initial.title)
+  const liveScene = useRef<{
+    elements: readonly OrderedExcalidrawElement[]
+    appState: AppState
+    files: BinaryFiles
+  } | null>(null)
+  const latestSceneJson = useRef<string | null>(null)
+  const lastFingerprint = useRef<string | null>(null)
+  const lastSerializedFingerprint = useRef<string | null>(null)
+  const sceneDirty = useRef(false)
+  const recoveryPending = useRef(false)
+  const persistedRecoveryRevision = useRef(initial.recovered ? 1 : 0)
   const currentVersion = useRef(props.version ?? 1)
   const revision = useRef(initial.recovered ? 1 : 0)
   const savedRevision = useRef(0)
   const saving = useRef(false)
   const blocked = useRef(false)
+  const recoveryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const lastScene = useRef<string | null>(null)
   const flush = useRef<() => Promise<void>>(async () => {})
+  const flushRecoveryRef = useRef<() => void>(() => {})
   const mounted = useRef(true)
 
-  const storeRecovery = useCallback(() => {
-    try {
-      localStorage.setItem(
-        key,
-        json({ ...latest.current, version: currentVersion.current }),
-      )
-    } catch {
-      if (mode === "guest")
-        throw new Error(
-          "Browser storage is full or unavailable. Download your drawing to keep it safe.",
+  const ensureSceneJson = useCallback((): string => {
+    const editor = canvas.current
+    if (editor) {
+      const elements = editor.getSceneElementsIncludingDeleted()
+      const appState = editor.getAppState()
+      const files = editor.getFiles()
+      const fingerprint = computeSceneFingerprint({
+        elements,
+        appState,
+        files,
+        sceneVersion: getSceneVersion(elements),
+      })
+      if (
+        latestSceneJson.current === null ||
+        sceneDirty.current ||
+        fingerprint !== lastSerializedFingerprint.current
+      ) {
+        liveScene.current = { elements, appState, files }
+        lastFingerprint.current = fingerprint
+        // Excalidraw's "database" serializer intentionally omits image files.
+        // Keep the portable local format so uploaded images survive a reload.
+        latestSceneJson.current = serializeAsJSON(
+          elements,
+          appState,
+          files,
+          "local",
         )
+        lastSerializedFingerprint.current = fingerprint
+        sceneDirty.current = false
+      }
+      return latestSceneJson.current
     }
-  }, [key, mode])
+    if (sceneDirty.current && liveScene.current) {
+      const { elements, appState, files } = liveScene.current
+      latestSceneJson.current = serializeAsJSON(
+        elements,
+        appState,
+        files,
+        "local",
+      )
+      lastSerializedFingerprint.current = lastFingerprint.current
+      sceneDirty.current = false
+      return latestSceneJson.current
+    }
+    if (latestSceneJson.current === null) {
+      latestSceneJson.current = json(initial.scene)
+    }
+    return latestSceneJson.current
+  }, [initial.scene])
+
+  const storeRecovery = useCallback(
+    (options?: { force?: boolean; title?: string; sceneJson?: string }) => {
+      if (recoveryTimer.current) {
+        clearTimeout(recoveryTimer.current)
+        recoveryTimer.current = null
+      }
+      if (readOnly || mode === "shared") return
+      const force = options?.force ?? false
+      if (
+        !force &&
+        !recoveryPending.current &&
+        !sceneDirty.current &&
+        (revision.current === savedRevision.current ||
+          persistedRecoveryRevision.current === revision.current)
+      ) {
+        return
+      }
+      const targetRevision = revision.current
+      const sceneJson = options?.sceneJson ?? ensureSceneJson()
+      const payload = buildRecoveryPayload({
+        sceneJson,
+        title: options?.title ?? latestTitle.current,
+        version: currentVersion.current,
+      })
+      try {
+        localStorage.setItem(key, payload)
+        recoveryPending.current = false
+        persistedRecoveryRevision.current = targetRevision
+      } catch {
+        recoveryPending.current = false
+        if (mode === "guest")
+          throw new Error(
+            "Browser storage is full or unavailable. Download your drawing to keep it safe.",
+          )
+      }
+    },
+    [ensureSceneJson, key, mode, readOnly],
+  )
+
+  const storeRecoverySafe = useCallback(() => {
+    try {
+      storeRecovery()
+    } catch (error) {
+      if (mounted.current) {
+        setStatus("error")
+        setMessage((error as Error).message)
+      }
+    }
+  }, [storeRecovery])
 
   const save = useCallback(async () => {
+    if (readOnly || mode === "shared") return
     if (
-      readOnly ||
-      mode === "shared" ||
       saving.current ||
       blocked.current ||
       revision.current === savedRevision.current
-    )
+    ) {
+      if (recoveryPending.current || sceneDirty.current) {
+        storeRecoverySafe()
+      }
       return
-    if (timer.current) clearTimeout(timer.current)
+    }
+    if (recoveryTimer.current) {
+      clearTimeout(recoveryTimer.current)
+      recoveryTimer.current = null
+    }
+    if (timer.current) {
+      clearTimeout(timer.current)
+      timer.current = null
+    }
     const capturedRevision = revision.current
-    const snapshot = { ...latest.current }
-    if (!snapshot.title.trim()) snapshot.title = "Untitled drawing"
+    const titleSnapshot = latestTitle.current.trim()
+      ? latestTitle.current
+      : "Untitled drawing"
     saving.current = true
     if (mounted.current) setStatus("saving")
     try {
-      if (mode === "guest") storeRecovery()
-      else {
+      const sceneJson = ensureSceneJson()
+      if (mode === "guest") {
+        if (
+          recoveryPending.current ||
+          persistedRecoveryRevision.current !== capturedRevision ||
+          titleSnapshot !== latestTitle.current
+        ) {
+          storeRecovery({ force: true, title: titleSnapshot, sceneJson })
+        }
+      } else {
+        if (
+          recoveryPending.current ||
+          persistedRecoveryRevision.current !== capturedRevision
+        ) {
+          storeRecovery({ force: true, title: titleSnapshot, sceneJson })
+        }
         let thumbnail: string | null = null
         const editor = canvas.current
         if (editor && editor.getSceneElements().length) {
@@ -215,8 +346,9 @@ export default function CanvasEditor(props: EditorProps) {
           `/drawings/${drawingId}`,
           {
             method: "PATCH",
-            body: json({
-              ...snapshot,
+            body: buildSavePayload({
+              sceneJson,
+              title: titleSnapshot,
               version: currentVersion.current,
               thumbnail,
             }),
@@ -238,7 +370,7 @@ export default function CanvasEditor(props: EditorProps) {
           setMessage("")
         }
       } else {
-        storeRecovery()
+        storeRecovery({ force: true })
         if (mounted.current) setStatus("unsaved")
       }
     } catch (error) {
@@ -256,14 +388,24 @@ export default function CanvasEditor(props: EditorProps) {
         revision.current !== savedRevision.current &&
         mode === "saved"
       ) {
+        if (timer.current) clearTimeout(timer.current)
         timer.current = setTimeout(() => void flush.current(), 5000)
       }
     }
-  }, [drawingId, key, mode, readOnly, storeRecovery])
+  }, [
+    drawingId,
+    ensureSceneJson,
+    key,
+    mode,
+    readOnly,
+    storeRecovery,
+    storeRecoverySafe,
+  ])
 
   useEffect(() => {
     flush.current = save
-  }, [save])
+    flushRecoveryRef.current = storeRecoverySafe
+  }, [save, storeRecoverySafe])
   useEffect(() => {
     mounted.current = true
     if (initial.recovered) {
@@ -271,19 +413,31 @@ export default function CanvasEditor(props: EditorProps) {
       timer.current = setTimeout(() => void flush.current(), 1500)
     }
     const beforeUnload = (event: BeforeUnloadEvent) => {
+      flushRecoveryRef.current()
       if (mode === "saved" && revision.current !== savedRevision.current) {
         event.preventDefault()
         event.returnValue = ""
       }
     }
     const visibility = () => {
-      if (document.visibilityState === "hidden") void flush.current()
+      if (document.visibilityState === "hidden") {
+        flushRecoveryRef.current()
+        void flush.current()
+      }
     }
     window.addEventListener("beforeunload", beforeUnload)
     document.addEventListener("visibilitychange", visibility)
     return () => {
       mounted.current = false
-      if (timer.current) clearTimeout(timer.current)
+      if (recoveryTimer.current) {
+        clearTimeout(recoveryTimer.current)
+        recoveryTimer.current = null
+      }
+      if (timer.current) {
+        clearTimeout(timer.current)
+        timer.current = null
+      }
+      flushRecoveryRef.current()
       window.removeEventListener("beforeunload", beforeUnload)
       document.removeEventListener("visibilitychange", visibility)
     }
@@ -291,16 +445,15 @@ export default function CanvasEditor(props: EditorProps) {
 
   function dirty() {
     revision.current += 1
+    recoveryPending.current = true
     if (!blocked.current) setStatus("unsaved")
-    try {
-      storeRecovery()
-    } catch (error) {
-      setStatus("error")
-      setMessage((error as Error).message)
-      return
-    }
+    if (recoveryTimer.current) clearTimeout(recoveryTimer.current)
+    recoveryTimer.current = setTimeout(
+      () => flushRecoveryRef.current(),
+      RECOVERY_DEBOUNCE_MS,
+    )
     if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => void flush.current(), 1200)
+    timer.current = setTimeout(() => void flush.current(), AUTOSAVE_DEBOUNCE_MS)
   }
   function changed(
     elements: readonly OrderedExcalidrawElement[],
@@ -308,19 +461,25 @@ export default function CanvasEditor(props: EditorProps) {
     files: BinaryFiles,
   ) {
     if (readOnly || mode === "shared") return
-    // Excalidraw's "database" serializer intentionally omits image files.
-    // Keep the portable local format so uploaded images survive a reload.
-    const serialized = serializeAsJSON(elements, appState, files, "local")
-    if (serialized === lastScene.current) return
-    const first = lastScene.current === null
-    lastScene.current = serialized
-    latest.current.scene = JSON.parse(serialized) as Scene
+    const fingerprint = computeSceneFingerprint({
+      elements,
+      appState,
+      files,
+      sceneVersion: getSceneVersion(elements),
+    })
+    if (fingerprint === lastFingerprint.current) return
+    const first = lastFingerprint.current === null
+    lastFingerprint.current = fingerprint
+    liveScene.current = { elements, appState, files }
     // Persist restored templates once so they also receive a dashboard thumbnail.
-    if (!first || initial.recovered || elements.length > 0) dirty()
+    if (!first || initial.recovered || elements.length > 0) {
+      sceneDirty.current = true
+      dirty()
+    }
   }
   function updateTitle(value: string) {
     setTitle(value)
-    latest.current.title = value
+    latestTitle.current = value
     dirty()
   }
   async function exportDrawing(format: "excalidraw" | "png" | "svg") {
@@ -329,7 +488,7 @@ export default function CanvasEditor(props: EditorProps) {
     setExporting(true)
     try {
       const name =
-        (latest.current.title || "drawing")
+        (latestTitle.current || "drawing")
           .replace(/[^a-z0-9 _-]/gi, "")
           .slice(0, 100) || "drawing"
       if (format === "excalidraw")
@@ -378,6 +537,7 @@ export default function CanvasEditor(props: EditorProps) {
     }
   }
   async function leave() {
+    storeRecoverySafe()
     await save()
     if (
       revision.current !== savedRevision.current &&

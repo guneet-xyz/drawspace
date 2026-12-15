@@ -1,0 +1,327 @@
+import { describe, expect, it, vi } from "vitest"
+
+import {
+  buildRecoveryPayload,
+  buildSavePayload,
+  computeSceneFingerprint,
+} from "../../src/lib/canvas-sync"
+import { saveSchema, sceneSchema } from "../../src/lib/validation"
+
+const BASE_APP_STATE = {
+  viewBackgroundColor: "#ffffff",
+  gridSize: 20,
+  gridStep: 5,
+  gridModeEnabled: false,
+  scrollX: 0,
+  scrollY: 0,
+  zoom: { value: 1 },
+  selectedElementIds: {} as Record<string, true>,
+  hoveredElementIds: {} as Record<string, true>,
+  cursorButton: "up",
+  activeTool: { type: "selection" },
+  theme: "light",
+}
+
+const SAMPLE_FILE = {
+  id: "file-1",
+  mimeType: "image/png" as const,
+  dataURL: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB",
+  created: 1700000000000,
+  lastRetrieved: 1700000000001,
+  version: 1,
+}
+
+const SAMPLE_SERIALIZED_SCENE = JSON.stringify(
+  {
+    type: "excalidraw",
+    version: 2,
+    source: "https://excalidraw.com",
+    elements: [
+      {
+        id: "rect-1",
+        type: "rectangle",
+        x: 10,
+        y: 20,
+        width: 120,
+        height: 80,
+        version: 2,
+        versionNonce: 42,
+        isDeleted: false,
+      },
+    ],
+    appState: {
+      gridSize: 20,
+      gridStep: 5,
+      gridModeEnabled: false,
+      viewBackgroundColor: "#ffffff",
+    },
+    files: {
+      "file-1": SAMPLE_FILE,
+    },
+  },
+  null,
+  2,
+)
+
+describe("computeSceneFingerprint", () => {
+  it("ignores panning, zooming, pointer, tool, and selection-only appState changes", () => {
+    const elements = [
+      { id: "el-1", version: 3, versionNonce: 101, isDeleted: false },
+    ]
+    const files = { "file-1": SAMPLE_FILE }
+
+    const initial = computeSceneFingerprint({
+      elements,
+      appState: BASE_APP_STATE,
+      files,
+      sceneVersion: 3,
+    })
+
+    const panned = computeSceneFingerprint({
+      elements: [...elements],
+      appState: {
+        ...BASE_APP_STATE,
+        scrollX: -480.5,
+        scrollY: 312.25,
+      },
+      files: { ...files },
+      sceneVersion: 3,
+    })
+
+    const zoomedAndSelected = computeSceneFingerprint({
+      elements: [...elements],
+      appState: {
+        ...BASE_APP_STATE,
+        zoom: { value: 2.5 },
+        selectedElementIds: { "el-1": true },
+        hoveredElementIds: { "el-1": true },
+        cursorButton: "down",
+        activeTool: { type: "hand" },
+        theme: "dark",
+      },
+      files: { ...files },
+      sceneVersion: 3,
+    })
+
+    expect(panned).toBe(initial)
+    expect(zoomedAndSelected).toBe(initial)
+  })
+
+  it("changes when elements are added, edited, deleted, or reordered", () => {
+    const baseElements = [
+      { id: "el-1", version: 1, versionNonce: 11, isDeleted: false },
+    ]
+    const base = computeSceneFingerprint({
+      elements: baseElements,
+      appState: BASE_APP_STATE,
+      files: {},
+    })
+
+    const added = computeSceneFingerprint({
+      elements: [
+        ...baseElements,
+        { id: "el-2", version: 1, versionNonce: 22, isDeleted: false },
+      ],
+      appState: BASE_APP_STATE,
+      files: {},
+    })
+
+    const edited = computeSceneFingerprint({
+      elements: [
+        { id: "el-1", version: 2, versionNonce: 33, isDeleted: false },
+      ],
+      appState: BASE_APP_STATE,
+      files: {},
+    })
+
+    const deleted = computeSceneFingerprint({
+      elements: [{ id: "el-1", version: 1, versionNonce: 11, isDeleted: true }],
+      appState: BASE_APP_STATE,
+      files: {},
+    })
+
+    const reordered = computeSceneFingerprint({
+      elements: [
+        { id: "el-2", version: 1, versionNonce: 22, isDeleted: false },
+        ...baseElements,
+      ],
+      appState: BASE_APP_STATE,
+      files: {},
+    })
+
+    expect(added).not.toBe(base)
+    expect(edited).not.toBe(base)
+    expect(deleted).not.toBe(base)
+    expect(reordered).not.toBe(added)
+  })
+
+  it("changes when persistent appState fields change", () => {
+    const base = computeSceneFingerprint({
+      elements: [],
+      appState: BASE_APP_STATE,
+      files: {},
+    })
+
+    expect(
+      computeSceneFingerprint({
+        elements: [],
+        appState: { ...BASE_APP_STATE, viewBackgroundColor: "#fef3c7" },
+        files: {},
+      }),
+    ).not.toBe(base)
+
+    expect(
+      computeSceneFingerprint({
+        elements: [],
+        appState: { ...BASE_APP_STATE, gridModeEnabled: true },
+        files: {},
+      }),
+    ).not.toBe(base)
+
+    expect(
+      computeSceneFingerprint({
+        elements: [],
+        appState: { ...BASE_APP_STATE, gridSize: 40 },
+        files: {},
+      }),
+    ).not.toBe(base)
+
+    expect(
+      computeSceneFingerprint({
+        elements: [],
+        appState: { ...BASE_APP_STATE, gridStep: 10 },
+        files: {},
+      }),
+    ).not.toBe(base)
+  })
+
+  it("changes when files are added, removed, or updated, and ignores key insertion order", () => {
+    const empty = computeSceneFingerprint({
+      elements: [],
+      appState: BASE_APP_STATE,
+      files: {},
+    })
+
+    const withOne = computeSceneFingerprint({
+      elements: [],
+      appState: BASE_APP_STATE,
+      files: { "file-1": SAMPLE_FILE },
+    })
+
+    const secondFile = {
+      ...SAMPLE_FILE,
+      id: "file-2",
+      created: 1700000000100,
+    }
+
+    const withTwoA = computeSceneFingerprint({
+      elements: [],
+      appState: BASE_APP_STATE,
+      files: { "file-1": SAMPLE_FILE, "file-2": secondFile },
+    })
+
+    const withTwoB = computeSceneFingerprint({
+      elements: [],
+      appState: BASE_APP_STATE,
+      files: { "file-2": secondFile, "file-1": SAMPLE_FILE },
+    })
+
+    const withUpdatedLength = computeSceneFingerprint({
+      elements: [],
+      appState: BASE_APP_STATE,
+      files: {
+        "file-1": { ...SAMPLE_FILE, dataURL: `${SAMPLE_FILE.dataURL}AAAA` },
+      },
+    })
+
+    expect(withOne).not.toBe(empty)
+    expect(withTwoA).not.toBe(withOne)
+    expect(withTwoA).toBe(withTwoB)
+    expect(withUpdatedLength).not.toBe(withOne)
+  })
+})
+
+describe("buildRecoveryPayload", () => {
+  it("produces valid readLocal/sceneSchema JSON with special characters in title without reparsing the scene", () => {
+    const parseSpy = vi.spyOn(JSON, "parse")
+    const title = 'Quote "hello" \\ slash\nline 2\t日本語 🎨'
+    const raw = buildRecoveryPayload({
+      sceneJson: SAMPLE_SERIALIZED_SCENE,
+      title,
+      version: 7,
+    })
+    expect(parseSpy).not.toHaveBeenCalled()
+    parseSpy.mockRestore()
+
+    const parsed = JSON.parse(raw)
+    expect(parsed.title).toBe(title)
+    expect(parsed.version).toBe(7)
+    expect(Number(parsed.version) || 1).toBe(7)
+
+    const validatedScene = sceneSchema.safeParse(parsed.scene)
+    expect(validatedScene.success).toBe(true)
+    if (validatedScene.success) {
+      expect(validatedScene.data.elements).toHaveLength(1)
+      expect(validatedScene.data.files["file-1"]?.id).toBe("file-1")
+    }
+  })
+
+  it("serializes null and undefined versions cleanly for readLocal compatibility", () => {
+    for (const version of [null, undefined, Number.NaN]) {
+      const raw = buildRecoveryPayload({
+        sceneJson: SAMPLE_SERIALIZED_SCENE,
+        title: "Guest sketch",
+        version,
+      })
+      const parsed = JSON.parse(raw)
+      expect(parsed.version).toBeNull()
+      expect(Number(parsed.version) || 1).toBe(1)
+      expect(sceneSchema.safeParse(parsed.scene).success).toBe(true)
+    }
+  })
+
+  it("rejects an empty scene JSON string", () => {
+    expect(() =>
+      buildRecoveryPayload({
+        sceneJson: "",
+        title: "Broken",
+        version: 1,
+      }),
+    ).toThrow(/empty/i)
+  })
+})
+
+describe("buildSavePayload", () => {
+  it("builds a valid saveSchema PATCH body without reparsing the scene", () => {
+    const parseSpy = vi.spyOn(JSON, "parse")
+    const raw = buildSavePayload({
+      sceneJson: SAMPLE_SERIALIZED_SCENE,
+      title: 'Architecture "v2"\nDraft',
+      version: 3,
+      thumbnail: "data:image/png;base64,aGVsbG8=",
+    })
+    expect(parseSpy).not.toHaveBeenCalled()
+    parseSpy.mockRestore()
+
+    const parsed = JSON.parse(raw)
+    const validated = saveSchema.safeParse(parsed)
+    expect(validated.success).toBe(true)
+    if (validated.success) {
+      expect(validated.data.version).toBe(3)
+      expect(validated.data.title).toBe('Architecture "v2"\nDraft')
+      expect(validated.data.thumbnail).toBe("data:image/png;base64,aGVsbG8=")
+      expect(validated.data.scene?.elements).toHaveLength(1)
+    }
+  })
+
+  it("accepts a null thumbnail", () => {
+    const raw = buildSavePayload({
+      sceneJson: SAMPLE_SERIALIZED_SCENE,
+      title: "Untitled drawing",
+      version: 1,
+      thumbnail: null,
+    })
+    const validated = saveSchema.safeParse(JSON.parse(raw))
+    expect(validated.success).toBe(true)
+  })
+})
