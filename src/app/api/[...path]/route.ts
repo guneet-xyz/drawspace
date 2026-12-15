@@ -335,7 +335,32 @@ async function handle(
       if (action === "drawings" && method === "GET") {
         const workspaces = await getWorkspaces(user.id)
         if (!workspaces.some((w) => w.id === id)) missing()
-        return ok(await getDrawings(id, user.id))
+        const { searchParams } = new URL(req.url)
+        const rawLimit = searchParams.get("limit")
+        const rawOffset = searchParams.get("offset")
+        const parsedLimit =
+          rawLimit !== null && rawLimit !== "" ? Number(rawLimit) : undefined
+        const parsedOffset =
+          rawOffset !== null && rawOffset !== "" ? Number(rawOffset) : undefined
+        const favoritesParam = searchParams.get("favorites")
+        const favorites = favoritesParam === "true" || favoritesParam === "1"
+        const search = searchParams.get("search") ?? undefined
+        const sort = searchParams.get("sort") === "name" ? "name" : "recent"
+        return ok(
+          await getDrawings(id, user.id, {
+            limit:
+              parsedLimit !== undefined && Number.isFinite(parsedLimit)
+                ? parsedLimit
+                : undefined,
+            offset:
+              parsedOffset !== undefined && Number.isFinite(parsedOffset)
+                ? parsedOffset
+                : undefined,
+            favorites,
+            search,
+            sort,
+          }),
+        )
       }
       if (action === "members") {
         if (method === "GET") {

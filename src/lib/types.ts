@@ -11,17 +11,26 @@ export type Scene = {
   appState: Record<string, unknown>
   files: Record<string, unknown>
 }
+export type DrawingsSort = "recent" | "name"
 export type Drawing = {
   id: string
   workspace_id: string
   title: string
-  thumbnail: string | null
+  has_thumbnail: boolean
   version: number
   updated_at: string
   creator_name: string | null
   favorite: boolean
 }
-export type DrawingDocument = Drawing & {
+export type DrawingsPage = {
+  drawings: Drawing[]
+  total: number
+  limit: number
+  offset: number
+  hasMore: boolean
+}
+export type DrawingDocument = Omit<Drawing, "has_thumbnail"> & {
+  thumbnail: string | null
   scene: Scene
   role: Role
   workspace_name: string

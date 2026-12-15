@@ -1,6 +1,6 @@
 "use client"
 
-/* eslint-disable @next/next/no-img-element -- stored canvas PNGs are data URLs */
+/* eslint-disable @next/next/no-img-element -- authenticated binary thumbnails are served via /api/drawings/[id]/thumbnail */
 import {
   ArrowDownWideNarrow,
   ArrowUpRight,
@@ -9,6 +9,7 @@ import {
   FolderOpen,
   LayoutGrid,
   List,
+  Loader2,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -20,7 +21,7 @@ import {
 } from "lucide-react"
 import Link from "next/link"
 import { useRouter } from "next/navigation"
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { ConfirmDialog } from "@/components/confirm-dialog"
@@ -46,48 +47,225 @@ import { Input } from "@/components/ui/input"
 import { WorkspaceDialog } from "@/components/workspace-dialog"
 import { api, json } from "@/lib/api-client"
 import { canEdit } from "@/lib/permissions"
-import type { Drawing, User, Workspace } from "@/lib/types"
+import type {
+  Drawing,
+  DrawingsPage,
+  DrawingsSort,
+  User,
+  Workspace,
+} from "@/lib/types"
 import { cn, relativeTime } from "@/lib/utils"
+
+function buildDrawingsUrl(
+  workspaceId: string,
+  params: {
+    limit: number
+    offset: number
+    favorites: boolean
+    search: string
+    sort: DrawingsSort
+  },
+) {
+  const qs = new URLSearchParams()
+  qs.set("limit", String(params.limit))
+  qs.set("offset", String(params.offset))
+  if (params.favorites) qs.set("favorites", "true")
+  if (params.search.trim()) qs.set("search", params.search.trim())
+  qs.set("sort", params.sort)
+  return `/workspaces/${workspaceId}/drawings?${qs.toString()}`
+}
 
 export function Dashboard({
   user,
   workspace,
-  drawings,
+  initialPage,
   favorites,
 }: {
   user: User
   workspace?: Workspace
-  drawings: Drawing[]
+  initialPage: DrawingsPage
   favorites: boolean
 }) {
   const router = useRouter()
+  const [drawings, setDrawings] = useState<Drawing[]>(initialPage.drawings)
+  const [total, setTotal] = useState<number>(initialPage.total)
+  const [hasMore, setHasMore] = useState<boolean>(initialPage.hasMore)
   const [search, setSearch] = useState("")
+  const [activeSearch, setActiveSearch] = useState("")
   const [view, setView] = useState<"grid" | "list">("grid")
-  const [sort, setSort] = useState<"recent" | "name">("recent")
+  const [sort, setSort] = useState<DrawingsSort>("recent")
+  const [loading, setLoading] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
+  const [failedThumbnails, setFailedThumbnails] = useState<
+    Record<string, true>
+  >({})
   const [newOpen, setNewOpen] = useState(false)
   const [workspaceOpen, setWorkspaceOpen] = useState(false)
   const [deleting, setDeleting] = useState<Drawing | null>(null)
   const [renaming, setRenaming] = useState<Drawing | null>(null)
   const [busy, setBusy] = useState(false)
+
+  const workspaceId = workspace?.id
   const editable = workspace && canEdit(workspace.role)
-  const filtered = drawings
-    .filter(
-      (d) =>
-        (!favorites || d.favorite) &&
-        d.title.toLowerCase().includes(search.toLowerCase()),
+  const requestIdRef = useRef(0)
+  const abortRef = useRef<AbortController | null>(null)
+  const searchTimerRef = useRef<number | null>(null)
+  const activeSearchRef = useRef("")
+  const sortRef = useRef<DrawingsSort>("recent")
+
+  useEffect(() => {
+    return () => {
+      if (searchTimerRef.current !== null) {
+        window.clearTimeout(searchTimerRef.current)
+      }
+      abortRef.current?.abort()
+    }
+  }, [])
+
+  async function fetchFirstPage(next: {
+    search: string
+    sort: DrawingsSort
+    limit?: number
+  }) {
+    if (!workspaceId) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const requestId = ++requestIdRef.current
+    const normalizedSearch = next.search.trim()
+    setLoading(true)
+    try {
+      const page = await api<DrawingsPage>(
+        buildDrawingsUrl(workspaceId, {
+          limit: next.limit ?? initialPage.limit,
+          offset: 0,
+          favorites,
+          search: normalizedSearch,
+          sort: next.sort,
+        }),
+        { signal: controller.signal },
+      )
+      if (requestId === requestIdRef.current) {
+        activeSearchRef.current = normalizedSearch
+        setActiveSearch(normalizedSearch)
+        setDrawings(page.drawings)
+        setTotal(page.total)
+        setHasMore(page.hasMore)
+      }
+    } catch (error) {
+      if ((error as Error).name !== "AbortError") {
+        toast.error((error as Error).message)
+      }
+    } finally {
+      if (requestId === requestIdRef.current) setLoading(false)
+    }
+  }
+
+  function handleSearchChange(value: string) {
+    setSearch(value)
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current)
+    }
+    const normalized = value.trim()
+    searchTimerRef.current = window.setTimeout(() => {
+      searchTimerRef.current = null
+      if (normalized === activeSearchRef.current) return
+      void fetchFirstPage({ search: normalized, sort: sortRef.current })
+    }, 250)
+  }
+
+  function handleClearSearch() {
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current)
+      searchTimerRef.current = null
+    }
+    setSearch("")
+    if (activeSearchRef.current !== "") {
+      void fetchFirstPage({ search: "", sort: sortRef.current })
+    }
+  }
+
+  function handleSortChange(nextSort: DrawingsSort) {
+    if (searchTimerRef.current !== null) {
+      window.clearTimeout(searchTimerRef.current)
+      searchTimerRef.current = null
+    }
+    const normalizedSearch = search.trim()
+    if (
+      nextSort === sortRef.current &&
+      normalizedSearch === activeSearchRef.current
     )
-    .sort((a, b) =>
-      sort === "name"
-        ? a.title.localeCompare(b.title)
-        : new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime(),
-    )
+      return
+    sortRef.current = nextSort
+    setSort(nextSort)
+    void fetchFirstPage({ search: normalizedSearch, sort: nextSort })
+  }
+
+  async function reloadCurrentView(targetCount = drawings.length) {
+    await fetchFirstPage({
+      search: activeSearchRef.current,
+      sort: sortRef.current,
+      limit: Math.min(100, Math.max(initialPage.limit, targetCount)),
+    })
+  }
+
+  async function loadMore() {
+    if (!workspaceId || loadingMore || loading || !hasMore) return
+    abortRef.current?.abort()
+    const controller = new AbortController()
+    abortRef.current = controller
+    const requestId = ++requestIdRef.current
+    setLoadingMore(true)
+    try {
+      const page = await api<DrawingsPage>(
+        buildDrawingsUrl(workspaceId, {
+          limit: initialPage.limit,
+          offset: drawings.length,
+          favorites,
+          search: activeSearchRef.current,
+          sort: sortRef.current,
+        }),
+        { signal: controller.signal },
+      )
+      if (requestId === requestIdRef.current) {
+        setDrawings((prev) => {
+          const seen = new Set(prev.map((item) => item.id))
+          const next = page.drawings.filter((item) => !seen.has(item.id))
+          return [...prev, ...next]
+        })
+        setTotal(page.total)
+        setHasMore(page.hasMore)
+      }
+    } catch (error) {
+      if ((error as Error).name !== "AbortError") {
+        toast.error((error as Error).message)
+      }
+    } finally {
+      if (requestId === requestIdRef.current) setLoadingMore(false)
+    }
+  }
+
   async function favorite(drawing: Drawing) {
+    const nextFavorite = !drawing.favorite
     try {
       await api(`/drawings/${drawing.id}/favorite`, {
         method: "POST",
-        body: json({ favorite: !drawing.favorite }),
+        body: json({ favorite: nextFavorite }),
       })
-      router.refresh()
+      if (favorites && !nextFavorite) {
+        const nextCount = Math.max(0, drawings.length - 1)
+        setDrawings((prev) => prev.filter((item) => item.id !== drawing.id))
+        setTotal((prev) => Math.max(0, prev - 1))
+        if (hasMore) {
+          await reloadCurrentView(Math.max(initialPage.limit, nextCount))
+        }
+      } else {
+        setDrawings((prev) =>
+          prev.map((item) =>
+            item.id === drawing.id ? { ...item, favorite: nextFavorite } : item,
+          ),
+        )
+      }
     } catch (error) {
       toast.error((error as Error).message)
     }
@@ -108,14 +286,29 @@ export function Dashboard({
     event.preventDefault()
     if (!renaming) return
     setBusy(true)
-    const title = new FormData(event.currentTarget).get("title")
+    const title = String(new FormData(event.currentTarget).get("title") ?? "")
     try {
-      await api(`/drawings/${renaming.id}`, {
-        method: "PATCH",
-        body: json({ title, version: renaming.version }),
-      })
+      const updated = await api<{ version: number; updated_at: string }>(
+        `/drawings/${renaming.id}`,
+        {
+          method: "PATCH",
+          body: json({ title, version: renaming.version }),
+        },
+      )
+      setDrawings((prev) =>
+        prev.map((item) =>
+          item.id === renaming.id
+            ? {
+                ...item,
+                title: title.trim() || item.title,
+                version: updated.version,
+                updated_at: updated.updated_at,
+              }
+            : item,
+        ),
+      )
       setRenaming(null)
-      router.refresh()
+      await reloadCurrentView()
     } catch (error) {
       toast.error((error as Error).message)
     } finally {
@@ -222,7 +415,7 @@ export function Dashboard({
             {favorites ? "Favorite drawings" : "All drawings"}
           </h2>
           <span className="rounded-md bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
-            {filtered.length}
+            {total}
           </span>
         </div>
         <div className="flex items-center gap-2">
@@ -232,7 +425,7 @@ export function Dashboard({
               aria-label="Search drawings"
               placeholder="Search drawings..."
               value={search}
-              onChange={(event) => setSearch(event.target.value)}
+              onChange={(event) => handleSearchChange(event.target.value)}
               className="h-9 pl-9 text-xs shadow-none"
             />
           </div>
@@ -248,10 +441,10 @@ export function Dashboard({
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setSort("recent")}>
+              <DropdownMenuItem onSelect={() => handleSortChange("recent")}>
                 Recently updated {sort === "recent" && "✓"}
               </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setSort("name")}>
+              <DropdownMenuItem onSelect={() => handleSortChange("name")}>
                 Name A–Z {sort === "name" && "✓"}
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -298,18 +491,26 @@ export function Dashboard({
             Create workspace
           </Button>
         </div>
-      ) : filtered.length === 0 ? (
+      ) : loading && drawings.length === 0 ? (
+        <div
+          role="status"
+          className="flex items-center justify-center gap-2 rounded-2xl border border-dashed bg-[#fcfbfe] px-6 py-16 text-sm text-muted-foreground"
+        >
+          <Loader2 className="size-4 animate-spin" />
+          Loading drawings...
+        </div>
+      ) : drawings.length === 0 ? (
         <div className="rounded-2xl border border-dashed bg-[#fcfbfe] px-6 py-12 text-center">
           <IdeaPreview kind="blank" className="mx-auto h-36 w-60" />
           <h2 className="text-base font-medium">
-            {search
+            {activeSearch
               ? "No drawings found"
               : favorites
                 ? "Your favorites are waiting"
                 : "A fresh space, full of possibility"}
           </h2>
           <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-muted-foreground">
-            {search
+            {activeSearch
               ? "Try a different search or clear the filter."
               : favorites
                 ? "Star any drawing to keep it close. Your favorites will appear here."
@@ -317,133 +518,162 @@ export function Dashboard({
                   ? "Every great idea starts somewhere. Create your first drawing and make your mark."
                   : "Drawings will appear here when your team creates them."}
           </p>
-          {!search && !favorites && editable && (
+          {!activeSearch && !favorites && editable && (
             <Button className="mt-5" onClick={() => setNewOpen(true)}>
               <Plus />
               Create your first drawing
             </Button>
           )}
-          {search && (
+          {activeSearch && (
             <Button
               variant="outline"
               className="mt-5"
-              onClick={() => setSearch("")}
+              onClick={handleClearSearch}
             >
               Clear search
             </Button>
           )}
         </div>
       ) : (
-        <div
-          className={
-            view === "grid"
-              ? "grid gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
-              : "overflow-hidden rounded-xl border bg-white"
-          }
-        >
-          {filtered.map((drawing) =>
-            view === "grid" ? (
-              <article
-                key={drawing.id}
-                className="group overflow-hidden rounded-xl border bg-white transition-all hover:border-[#d4cdeb] hover:shadow-[0_5px_20px_-7px_#766a9a25]"
-              >
-                <div className="relative">
+        <>
+          <div
+            aria-busy={loading || loadingMore}
+            className={cn(
+              view === "grid"
+                ? "grid gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+                : "overflow-hidden rounded-xl border bg-white",
+              loading && "opacity-60 transition-opacity",
+            )}
+          >
+            {drawings.map((drawing) =>
+              view === "grid" ? (
+                <article
+                  key={drawing.id}
+                  className="group overflow-hidden rounded-xl border bg-white transition-all hover:border-[#d4cdeb] hover:shadow-[0_5px_20px_-7px_#766a9a25]"
+                >
+                  <div className="relative">
+                    <Link
+                      href={`/app/drawings/${drawing.id}`}
+                      className="block h-44 overflow-hidden border-b bg-[#fcfbfe]"
+                      aria-label={`Open ${drawing.title}`}
+                    >
+                      {drawing.has_thumbnail &&
+                      !failedThumbnails[`${drawing.id}:${drawing.version}`] ? (
+                        <img
+                          src={`/api/drawings/${drawing.id}/thumbnail?v=${drawing.version}`}
+                          alt=""
+                          loading="lazy"
+                          decoding="async"
+                          onError={() =>
+                            setFailedThumbnails((prev) => ({
+                              ...prev,
+                              [`${drawing.id}:${drawing.version}`]: true,
+                            }))
+                          }
+                          className="size-full object-contain p-4 transition-transform group-hover:scale-[1.03]"
+                        />
+                      ) : (
+                        <IdeaPreview kind="blank" className="size-full" />
+                      )}
+                    </Link>
+                    <button
+                      onClick={() => favorite(drawing)}
+                      aria-label={
+                        drawing.favorite
+                          ? "Remove from favorites"
+                          : "Add to favorites"
+                      }
+                      className={cn(
+                        "absolute top-3 right-3 rounded-md border bg-white/90 p-1.5 shadow-xs transition-opacity focus:opacity-100",
+                        drawing.favorite
+                          ? "text-[#d8a74a]"
+                          : "text-muted-foreground opacity-0 group-hover:opacity-100",
+                      )}
+                    >
+                      <Star
+                        className={cn(
+                          "size-3.5",
+                          drawing.favorite && "fill-current",
+                        )}
+                      />
+                    </button>
+                  </div>
+                  <div className="px-4 py-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Link
+                        href={`/app/drawings/${drawing.id}`}
+                        className="truncate text-[13px] font-medium hover:text-primary"
+                      >
+                        {drawing.title}
+                      </Link>
+                      {menu(drawing)}
+                    </div>
+                    <p className="mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                      <span>Edited {relativeTime(drawing.updated_at)}</span>
+                      <span>·</span>
+                      <span className="truncate">
+                        {drawing.creator_name ?? "Workspace member"}
+                      </span>
+                    </p>
+                  </div>
+                </article>
+              ) : (
+                <article
+                  key={drawing.id}
+                  className="flex items-center gap-4 border-b px-4 py-3 last:border-0 hover:bg-muted/50"
+                >
                   <Link
                     href={`/app/drawings/${drawing.id}`}
-                    className="block h-44 overflow-hidden border-b bg-[#fcfbfe]"
-                    aria-label={`Open ${drawing.title}`}
+                    className="flex min-w-0 flex-1 items-center gap-4"
                   >
-                    {drawing.thumbnail ? (
-                      <img
-                        src={drawing.thumbnail}
-                        alt=""
-                        className="size-full object-contain p-4 transition-transform group-hover:scale-[1.03]"
-                      />
-                    ) : (
-                      <IdeaPreview kind="blank" className="size-full" />
-                    )}
+                    <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary">
+                      <FilePlus2 className="size-4 text-primary" />
+                    </span>
+                    <span className="truncate text-sm font-medium">
+                      {drawing.title}
+                    </span>
                   </Link>
+                  <span className="hidden text-xs text-muted-foreground sm:block">
+                    {relativeTime(drawing.updated_at)}
+                  </span>
                   <button
-                    onClick={() => favorite(drawing)}
                     aria-label={
                       drawing.favorite
                         ? "Remove from favorites"
                         : "Add to favorites"
                     }
-                    className={cn(
-                      "absolute top-3 right-3 rounded-md border bg-white/90 p-1.5 shadow-xs transition-opacity focus:opacity-100",
-                      drawing.favorite
-                        ? "text-[#d8a74a]"
-                        : "text-muted-foreground opacity-0 group-hover:opacity-100",
-                    )}
+                    onClick={() => favorite(drawing)}
+                    className="rounded p-2"
                   >
                     <Star
                       className={cn(
-                        "size-3.5",
-                        drawing.favorite && "fill-current",
+                        "size-4 text-muted-foreground",
+                        drawing.favorite && "fill-[#d8a74a] text-[#d8a74a]",
                       )}
                     />
                   </button>
-                </div>
-                <div className="px-4 py-3">
-                  <div className="flex items-center justify-between gap-2">
-                    <Link
-                      href={`/app/drawings/${drawing.id}`}
-                      className="truncate text-[13px] font-medium hover:text-primary"
-                    >
-                      {drawing.title}
-                    </Link>
-                    {menu(drawing)}
-                  </div>
-                  <p className="mt-1 flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                    <span>Edited {relativeTime(drawing.updated_at)}</span>
-                    <span>·</span>
-                    <span className="truncate">
-                      {drawing.creator_name ?? "Workspace member"}
-                    </span>
-                  </p>
-                </div>
-              </article>
-            ) : (
-              <article
-                key={drawing.id}
-                className="flex items-center gap-4 border-b px-4 py-3 last:border-0 hover:bg-muted/50"
+                  {menu(drawing)}
+                </article>
+              ),
+            )}
+          </div>
+          {hasMore && (
+            <div className="mt-6 flex justify-center">
+              <Button
+                variant="outline"
+                onClick={loadMore}
+                disabled={loadingMore || loading}
               >
-                <Link
-                  href={`/app/drawings/${drawing.id}`}
-                  className="flex min-w-0 flex-1 items-center gap-4"
-                >
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary">
-                    <FilePlus2 className="size-4 text-primary" />
-                  </span>
-                  <span className="truncate text-sm font-medium">
-                    {drawing.title}
-                  </span>
-                </Link>
-                <span className="hidden text-xs text-muted-foreground sm:block">
-                  {relativeTime(drawing.updated_at)}
-                </span>
-                <button
-                  aria-label={
-                    drawing.favorite
-                      ? "Remove from favorites"
-                      : "Add to favorites"
-                  }
-                  onClick={() => favorite(drawing)}
-                  className="rounded p-2"
-                >
-                  <Star
-                    className={cn(
-                      "size-4 text-muted-foreground",
-                      drawing.favorite && "fill-[#d8a74a] text-[#d8a74a]",
-                    )}
-                  />
-                </button>
-                {menu(drawing)}
-              </article>
-            ),
+                {loadingMore && <Loader2 className="animate-spin" />}
+                {loadingMore
+                  ? "Loading..."
+                  : total > drawings.length
+                    ? `Load more (${total - drawings.length} remaining)`
+                    : "Load more"}
+              </Button>
+            </div>
           )}
-        </div>
+        </>
       )}
       <div className="mt-10 flex flex-wrap items-center justify-between gap-3 text-[11px] text-muted-foreground">
         <span className="flex items-center gap-1.5">
@@ -480,7 +710,14 @@ export function Dashboard({
         onConfirm={async () => {
           if (deleting) {
             await api(`/drawings/${deleting.id}`, { method: "DELETE" })
-            router.refresh()
+            const nextCount = Math.max(0, drawings.length - 1)
+            setDrawings((prev) =>
+              prev.filter((item) => item.id !== deleting.id),
+            )
+            setTotal((prev) => Math.max(0, prev - 1))
+            if (hasMore) {
+              await reloadCurrentView(Math.max(initialPage.limit, nextCount))
+            }
             toast.success("Drawing deleted")
           }
         }}
