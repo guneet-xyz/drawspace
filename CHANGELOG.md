@@ -6,6 +6,24 @@
 
 - Add **Forgot password?** reset links and passwordless email sign-in links, and track verified email addresses ([#8](https://github.com/guneet-xyz/drawspace/issues/8)).
 
+## [0.4.4](https://github.com/guneet-xyz/drawspace/compare/v0.4.3...v0.4.4) (2026-12-15)
+
+
+### Bug Fixes
+
+* **security:** enforce streaming 4 KB body cap on Discord confirm endpoint ([#34](https://github.com/guneet-xyz/drawspace/issues/34)) ([2925aa4](https://github.com/guneet-xyz/drawspace/commit/2925aa409ebb731dbe47b397db29d8a36017dc2a))
+* **security:** rate-limit workspace member additions to prevent user enumeration ([#39](https://github.com/guneet-xyz/drawspace/issues/39)) ([b6d61f8](https://github.com/guneet-xyz/drawspace/commit/b6d61f8bc57683c0a9468d89b7fedd8bb19334ca))
+* **security:** validate reset token before hashing and rate-limit confirm endpoints ([#35](https://github.com/guneet-xyz/drawspace/issues/35)) ([b87f233](https://github.com/guneet-xyz/drawspace/commit/b87f233688e7e9cf7ca8d26ba7dbf0ae43a4bdc5))
+
+
+### Performance Improvements
+
+* **api:** check drawing role without loading scene JSONB on share listing ([#41](https://github.com/guneet-xyz/drawspace/issues/41)) ([d883f84](https://github.com/guneet-xyz/drawspace/commit/d883f84c1d66ace053b21c3f3d4cf4cb5b1825c6))
+* **dashboard:** paginate drawings, serve cached thumbnails, and remove SSR double-serialization ([#42](https://github.com/guneet-xyz/drawspace/issues/42)) ([fdcd7ed](https://github.com/guneet-xyz/drawspace/commit/fdcd7ede01be429b89aba6bb307429c1f92e9dfc))
+* **db:** index rate_limits(resets_at) and throttle expired-row cleanup ([#36](https://github.com/guneet-xyz/drawspace/issues/36)) ([0c61e01](https://github.com/guneet-xyz/drawspace/commit/0c61e01a3e30d4865104418069013d0b02fd9e2d))
+* **db:** use FOR SHARE workspace lock for concurrent drawing writes ([#40](https://github.com/guneet-xyz/drawspace/issues/40)) ([5fb865f](https://github.com/guneet-xyz/drawspace/commit/5fb865f1b0a42a86fb0ed149bad7541aef629948))
+* **editor:** gate and debounce canvas serialization and recovery writes ([#38](https://github.com/guneet-xyz/drawspace/issues/38)) ([ea574d9](https://github.com/guneet-xyz/drawspace/commit/ea574d959572eb8d5ded0d22c72e3b740d61d2c0))
+
 ## [0.4.3](https://github.com/guneet-xyz/drawspace/compare/v0.4.2...v0.4.3) (2026-12-10)
 
 
