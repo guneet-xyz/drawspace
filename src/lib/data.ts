@@ -6,6 +6,7 @@ import type {
   Drawing,
   DrawingDocument,
   Member,
+  Role,
   User,
   Workspace,
 } from "@/lib/types"
@@ -40,6 +41,18 @@ export async function getDrawing(id: string, userId: string) {
     WHERE d.id = ${id}
   `
   return drawing ?? null
+}
+
+export async function getDrawingRole(
+  id: string,
+  userId: string,
+): Promise<Role | null> {
+  const [row] = await sql<{ role: Role }[]>`
+    SELECT m.role
+    FROM drawings d JOIN memberships m ON m.workspace_id = d.workspace_id AND m.user_id = ${userId}
+    WHERE d.id = ${id}
+  `
+  return row?.role ?? null
 }
 
 export async function getMembers(workspaceId: string) {
