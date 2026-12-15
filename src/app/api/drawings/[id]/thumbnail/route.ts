@@ -9,6 +9,9 @@ export const dynamic = "force-dynamic"
 
 const PNG_DATA_URL_PREFIX = "data:image/png;base64,"
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/
+const PNG_SIGNATURE = Buffer.from([
+  0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+])
 
 const notFound = () =>
   new NextResponse(null, {
@@ -27,7 +30,12 @@ function decodePngDataUrl(dataUrl: string): Buffer | null {
     return null
   }
   const bytes = Buffer.from(payload, "base64")
-  if (bytes.byteLength === 0) return null
+  if (
+    bytes.byteLength < PNG_SIGNATURE.byteLength ||
+    !bytes.subarray(0, PNG_SIGNATURE.byteLength).equals(PNG_SIGNATURE)
+  ) {
+    return null
+  }
   return bytes
 }
 

@@ -336,12 +336,10 @@ async function handle(
         const workspaces = await getWorkspaces(user.id)
         if (!workspaces.some((w) => w.id === id)) missing()
         const { searchParams } = new URL(req.url)
-        const rawLimit = searchParams.get("limit")
-        const rawOffset = searchParams.get("offset")
-        const parsedLimit =
-          rawLimit !== null && rawLimit !== "" ? Number(rawLimit) : undefined
-        const parsedOffset =
-          rawOffset !== null && rawOffset !== "" ? Number(rawOffset) : undefined
+        const rawLimit = searchParams.get("limit")?.trim() ?? ""
+        const rawOffset = searchParams.get("offset")?.trim() ?? ""
+        const parsedLimit = rawLimit !== "" ? Number(rawLimit) : undefined
+        const parsedOffset = rawOffset !== "" ? Number(rawOffset) : undefined
         const favoritesParam = searchParams.get("favorites")
         const favorites = favoritesParam === "true" || favoritesParam === "1"
         const search = searchParams.get("search") ?? undefined

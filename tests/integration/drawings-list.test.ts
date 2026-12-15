@@ -19,6 +19,7 @@ import {
   getDrawings,
   getDrawingThumbnail,
   MAX_DRAWINGS_LIMIT,
+  MAX_DRAWINGS_OFFSET,
 } from "../../src/lib/data"
 import { sql } from "../../src/lib/db"
 import type { DrawingsPage, Role } from "../../src/lib/types"
@@ -323,6 +324,46 @@ describe("getDrawings & GET /api/workspaces/:id/drawings", () => {
     expect(clampedLow.drawings).toHaveLength(1)
     expect(clampedLow.hasMore).toBe(true)
 
+    // Huge offset caps safely without PostgreSQL bigint overflow
+    const hugeOffsetRes = await getWorkspaceDrawings(
+      workspace.id,
+      "offset=99999999999999999999",
+    )
+    expect(hugeOffsetRes.status).toBe(200)
+    const hugeOffsetPage = (await hugeOffsetRes.json()) as DrawingsPage
+    expect(hugeOffsetPage.offset).toBe(MAX_DRAWINGS_OFFSET)
+    expect(hugeOffsetPage.total).toBe(5)
+    expect(hugeOffsetPage.drawings).toEqual([])
+    expect(hugeOffsetPage.hasMore).toBe(false)
+
+    const sciOffsetRes = await getWorkspaceDrawings(workspace.id, "offset=1e20")
+    expect(sciOffsetRes.status).toBe(200)
+    const sciOffsetPage = (await sciOffsetRes.json()) as DrawingsPage
+    expect(sciOffsetPage.offset).toBe(MAX_DRAWINGS_OFFSET)
+    expect(sciOffsetPage.drawings).toEqual([])
+
+    // Float params truncate cleanly
+    const floatRes = await getWorkspaceDrawings(
+      workspace.id,
+      "limit=2.9&offset=1.7",
+    )
+    expect(floatRes.status).toBe(200)
+    const floatPage = (await floatRes.json()) as DrawingsPage
+    expect(floatPage.limit).toBe(2)
+    expect(floatPage.offset).toBe(1)
+    expect(floatPage.drawings).toHaveLength(2)
+
+    // Whitespace-only limit/offset fall back to defaults (24 / 0)
+    const whitespaceRes = await getWorkspaceDrawings(
+      workspace.id,
+      "limit=%20%20&offset=%20",
+    )
+    expect(whitespaceRes.status).toBe(200)
+    const whitespacePage = (await whitespaceRes.json()) as DrawingsPage
+    expect(whitespacePage.limit).toBe(DEFAULT_DRAWINGS_LIMIT)
+    expect(whitespacePage.offset).toBe(0)
+    expect(whitespacePage.drawings).toHaveLength(5)
+
     // Outsider gets 404
     vi.mocked(getUser).mockResolvedValue(outsider)
     const outsiderRes = await getWorkspaceDrawings(workspace.id)
@@ -391,6 +432,13 @@ describe("getDrawingThumbnail & GET /api/drawings/:id/thumbnail", () => {
       thumbnail: "data:image/svg+xml;base64,PHN2Zy8+",
       version: 1,
     })
+    const disguisedNonPngThumb = await createDrawing({
+      workspaceId: workspace.id,
+      createdBy: owner.id,
+      title: "Disguised Non-PNG Thumbnail",
+      thumbnail: `data:image/png;base64,${Buffer.from("<html>not a png</html>").toString("base64")}`,
+      version: 1,
+    })
 
     // Direct helper check
     expect(await getDrawingThumbnail(withThumb.id, owner.id)).toEqual({
@@ -426,6 +474,10 @@ describe("getDrawingThumbnail & GET /api/drawings/:id/thumbnail", () => {
     // 404 for malformed non-PNG thumbnail
     const malformedRes = await getThumbnail(malformedThumb.id, "v=1")
     expect(malformedRes.status).toBe(404)
+
+    // 404 for non-PNG bytes disguised under data:image/png;base64, prefix
+    const disguisedRes = await getThumbnail(disguisedNonPngThumb.id, "v=1")
+    expect(disguisedRes.status).toBe(404)
 
     // 200 binary PNG with immutable cache when ?v matches current version (also works for viewer)
     vi.mocked(getUser).mockResolvedValue(viewer)

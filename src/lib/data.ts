@@ -15,6 +15,7 @@ import type {
 
 export const DEFAULT_DRAWINGS_LIMIT = 24
 export const MAX_DRAWINGS_LIMIT = 100
+export const MAX_DRAWINGS_OFFSET = 2_147_483_647
 
 export type GetDrawingsOptions = {
   limit?: number
@@ -58,7 +59,7 @@ export async function getDrawings(
       : DEFAULT_DRAWINGS_LIMIT
   const offset =
     typeof options.offset === "number" && Number.isFinite(options.offset)
-      ? Math.max(0, Math.trunc(options.offset))
+      ? Math.min(MAX_DRAWINGS_OFFSET, Math.max(0, Math.trunc(options.offset)))
       : 0
   const favorites = Boolean(options.favorites)
   const search = options.search?.trim() ?? ""

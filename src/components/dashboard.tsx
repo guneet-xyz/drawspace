@@ -87,9 +87,10 @@ export function Dashboard({
   favorites: boolean
 }) {
   const router = useRouter()
-  const [drawings, setDrawings] = useState<Drawing[]>(initialPage.drawings)
-  const [total, setTotal] = useState<number>(initialPage.total)
-  const [hasMore, setHasMore] = useState<boolean>(initialPage.hasMore)
+  const [pageOverride, setPageOverride] = useState<{
+    base: DrawingsPage
+    page: DrawingsPage
+  } | null>(null)
   const [search, setSearch] = useState("")
   const [activeSearch, setActiveSearch] = useState("")
   const [view, setView] = useState<"grid" | "list">("grid")
@@ -107,10 +108,18 @@ export function Dashboard({
 
   const workspaceId = workspace?.id
   const editable = workspace && canEdit(workspace.role)
+  const isDefaultQuery = activeSearch === "" && sort === "recent"
+  const currentPage =
+    pageOverride && (!isDefaultQuery || pageOverride.base === initialPage)
+      ? pageOverride.page
+      : initialPage
+  const { drawings, total, hasMore } = currentPage
+
   const requestIdRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
   const searchTimerRef = useRef<number | null>(null)
   const activeSearchRef = useRef("")
+  const requestedSearchRef = useRef("")
   const sortRef = useRef<DrawingsSort>("recent")
 
   useEffect(() => {
@@ -121,6 +130,18 @@ export function Dashboard({
       abortRef.current?.abort()
     }
   }, [])
+
+  function updatePage(updater: (prev: DrawingsPage) => DrawingsPage) {
+    setPageOverride((prev) => {
+      const defaultQuery =
+        activeSearchRef.current === "" && sortRef.current === "recent"
+      const basePage =
+        prev && (!defaultQuery || prev.base === initialPage)
+          ? prev.page
+          : initialPage
+      return { base: initialPage, page: updater(basePage) }
+    })
+  }
 
   async function fetchFirstPage(next: {
     search: string
@@ -133,6 +154,8 @@ export function Dashboard({
     abortRef.current = controller
     const requestId = ++requestIdRef.current
     const normalizedSearch = next.search.trim()
+    requestedSearchRef.current = normalizedSearch
+    setLoadingMore(false)
     setLoading(true)
     try {
       const page = await api<DrawingsPage>(
@@ -148,12 +171,13 @@ export function Dashboard({
       if (requestId === requestIdRef.current) {
         activeSearchRef.current = normalizedSearch
         setActiveSearch(normalizedSearch)
-        setDrawings(page.drawings)
-        setTotal(page.total)
-        setHasMore(page.hasMore)
+        setPageOverride({ base: initialPage, page })
       }
     } catch (error) {
       if ((error as Error).name !== "AbortError") {
+        if (requestId === requestIdRef.current) {
+          requestedSearchRef.current = activeSearchRef.current
+        }
         toast.error((error as Error).message)
       }
     } finally {
@@ -169,7 +193,7 @@ export function Dashboard({
     const normalized = value.trim()
     searchTimerRef.current = window.setTimeout(() => {
       searchTimerRef.current = null
-      if (normalized === activeSearchRef.current) return
+      if (normalized === requestedSearchRef.current) return
       void fetchFirstPage({ search: normalized, sort: sortRef.current })
     }, 250)
   }
@@ -180,7 +204,7 @@ export function Dashboard({
       searchTimerRef.current = null
     }
     setSearch("")
-    if (activeSearchRef.current !== "") {
+    if (requestedSearchRef.current !== "" || activeSearchRef.current !== "") {
       void fetchFirstPage({ search: "", sort: sortRef.current })
     }
   }
@@ -193,7 +217,7 @@ export function Dashboard({
     const normalizedSearch = search.trim()
     if (
       nextSort === sortRef.current &&
-      normalizedSearch === activeSearchRef.current
+      normalizedSearch === requestedSearchRef.current
     )
       return
     sortRef.current = nextSort
@@ -228,13 +252,15 @@ export function Dashboard({
         { signal: controller.signal },
       )
       if (requestId === requestIdRef.current) {
-        setDrawings((prev) => {
-          const seen = new Set(prev.map((item) => item.id))
+        updatePage((prev) => {
+          const seen = new Set(prev.drawings.map((item) => item.id))
           const next = page.drawings.filter((item) => !seen.has(item.id))
-          return [...prev, ...next]
+          return {
+            ...page,
+            offset: 0,
+            drawings: [...prev.drawings, ...next],
+          }
         })
-        setTotal(page.total)
-        setHasMore(page.hasMore)
       }
     } catch (error) {
       if ((error as Error).name !== "AbortError") {
@@ -254,17 +280,21 @@ export function Dashboard({
       })
       if (favorites && !nextFavorite) {
         const nextCount = Math.max(0, drawings.length - 1)
-        setDrawings((prev) => prev.filter((item) => item.id !== drawing.id))
-        setTotal((prev) => Math.max(0, prev - 1))
+        updatePage((prev) => ({
+          ...prev,
+          drawings: prev.drawings.filter((item) => item.id !== drawing.id),
+          total: Math.max(0, prev.total - 1),
+        }))
         if (hasMore) {
           await reloadCurrentView(Math.max(initialPage.limit, nextCount))
         }
       } else {
-        setDrawings((prev) =>
-          prev.map((item) =>
+        updatePage((prev) => ({
+          ...prev,
+          drawings: prev.drawings.map((item) =>
             item.id === drawing.id ? { ...item, favorite: nextFavorite } : item,
           ),
-        )
+        }))
       }
     } catch (error) {
       toast.error((error as Error).message)
@@ -295,8 +325,9 @@ export function Dashboard({
           body: json({ title, version: renaming.version }),
         },
       )
-      setDrawings((prev) =>
-        prev.map((item) =>
+      updatePage((prev) => ({
+        ...prev,
+        drawings: prev.drawings.map((item) =>
           item.id === renaming.id
             ? {
                 ...item,
@@ -306,7 +337,7 @@ export function Dashboard({
               }
             : item,
         ),
-      )
+      }))
       setRenaming(null)
       await reloadCurrentView()
     } catch (error) {
@@ -711,10 +742,11 @@ export function Dashboard({
           if (deleting) {
             await api(`/drawings/${deleting.id}`, { method: "DELETE" })
             const nextCount = Math.max(0, drawings.length - 1)
-            setDrawings((prev) =>
-              prev.filter((item) => item.id !== deleting.id),
-            )
-            setTotal((prev) => Math.max(0, prev - 1))
+            updatePage((prev) => ({
+              ...prev,
+              drawings: prev.drawings.filter((item) => item.id !== deleting.id),
+              total: Math.max(0, prev.total - 1),
+            }))
             if (hasMore) {
               await reloadCurrentView(Math.max(initialPage.limit, nextCount))
             }
