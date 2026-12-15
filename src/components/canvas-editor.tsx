@@ -179,39 +179,15 @@ export default function CanvasEditor(props: EditorProps) {
   const mounted = useRef(true)
 
   const ensureSceneJson = useCallback((): string => {
-    const editor = canvas.current
-    if (editor) {
-      const elements = editor.getSceneElementsIncludingDeleted()
-      const appState = editor.getAppState()
-      const files = editor.getFiles()
-      const fingerprint = computeSceneFingerprint({
-        elements,
-        appState,
-        files,
-        sceneVersion: getSceneVersion(elements),
-      })
-      if (
-        latestSceneJson.current === null ||
+    if (
+      liveScene.current &&
+      (latestSceneJson.current === null ||
         sceneDirty.current ||
-        fingerprint !== lastSerializedFingerprint.current
-      ) {
-        liveScene.current = { elements, appState, files }
-        lastFingerprint.current = fingerprint
-        // Excalidraw's "database" serializer intentionally omits image files.
-        // Keep the portable local format so uploaded images survive a reload.
-        latestSceneJson.current = serializeAsJSON(
-          elements,
-          appState,
-          files,
-          "local",
-        )
-        lastSerializedFingerprint.current = fingerprint
-        sceneDirty.current = false
-      }
-      return latestSceneJson.current
-    }
-    if (sceneDirty.current && liveScene.current) {
+        lastFingerprint.current !== lastSerializedFingerprint.current)
+    ) {
       const { elements, appState, files } = liveScene.current
+      // Excalidraw's "database" serializer intentionally omits image files.
+      // Keep the portable local format so uploaded images survive a reload.
       latestSceneJson.current = serializeAsJSON(
         elements,
         appState,
