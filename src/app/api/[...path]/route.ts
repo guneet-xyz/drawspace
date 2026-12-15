@@ -84,10 +84,15 @@ async function withWorkspace(
   id: string,
   userId: string,
   fn: (tx: TransactionSql, role: Role) => Promise<unknown>,
+  lock: "update" | "share" = "update",
 ) {
   return sql.begin(async (tx) => {
-    // Serialize mutations with membership changes, avoiding permission-revocation races.
-    await tx`SELECT id FROM workspaces WHERE id = ${id} FOR UPDATE`
+    // Serialize workspace/membership changes (FOR UPDATE) against concurrent
+    // drawing writes (FOR SHARE) to avoid permission-revocation races without
+    // serializing drawing writes against each other.
+    if (lock === "share")
+      await tx`SELECT id FROM workspaces WHERE id = ${id} FOR SHARE`
+    else await tx`SELECT id FROM workspaces WHERE id = ${id} FOR UPDATE`
     const [member] = await tx<
       { role: Role }[]
     >`SELECT role FROM memberships WHERE workspace_id = ${id} AND user_id = ${userId}`
@@ -104,11 +109,16 @@ async function withDrawing(
   const [drawing] =
     await sql`SELECT workspace_id FROM drawings WHERE id = ${id}`
   if (!drawing) missing()
-  return withWorkspace(drawing.workspace_id, userId, async (tx, role) => {
-    const [exists] = await tx`SELECT id FROM drawings WHERE id = ${id}`
-    if (!exists) missing()
-    return fn(tx, role)
-  })
+  return withWorkspace(
+    drawing.workspace_id,
+    userId,
+    async (tx, role) => {
+      const [exists] = await tx`SELECT id FROM drawings WHERE id = ${id}`
+      if (!exists) missing()
+      return fn(tx, role)
+    },
+    "share",
+  )
 }
 
 async function handle(
@@ -393,6 +403,7 @@ async function handle(
           `
             return drawing
           },
+          "share",
         )
         return ok(drawing, 201)
       }
