@@ -123,6 +123,11 @@ export async function confirmPasswordReset(
   password: string,
 ): Promise<User | null> {
   if (!LINK_TOKEN.test(value)) return null
+  const [valid] = await sql`
+    SELECT 1 FROM email_tokens
+    WHERE token_hash = ${hashToken(value)} AND purpose = 'password_reset' AND expires_at > now()
+  `
+  if (!valid) return null
   const passwordHash = await hashPassword(password)
   return sql.begin(async (tx) => {
     const [link] = await consume(tx, "password_reset", value)
