@@ -5,7 +5,13 @@ import { z } from "zod"
 
 import { createSession, getUser, SESSION_COOKIE } from "@/lib/auth"
 import { hashPassword, hashToken, token, verifyPassword } from "@/lib/crypto"
-import { getDrawing, getDrawings, getMembers, getWorkspaces } from "@/lib/data"
+import {
+  getDrawing,
+  getDrawingRole,
+  getDrawings,
+  getMembers,
+  getWorkspaces,
+} from "@/lib/data"
 import { sql } from "@/lib/db"
 import {
   confirmEmailSignIn,
@@ -466,9 +472,9 @@ async function handle(
       }
       if (action === "shares") {
         if (method === "GET") {
-          const drawing = await getDrawing(id, user.id)
-          if (!drawing) missing()
-          if (!canEdit(drawing.role)) deny()
+          const role = await getDrawingRole(id, user.id)
+          if (!role) return missing()
+          if (!canEdit(role)) deny()
           return ok(
             await sql`SELECT id, created_at, expires_at FROM shares WHERE drawing_id = ${id} AND (expires_at IS NULL OR expires_at > now()) ORDER BY created_at DESC`,
           )
