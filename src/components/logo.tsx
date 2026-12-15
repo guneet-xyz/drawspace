@@ -20,28 +20,25 @@ export function Logo({
       )}
       aria-label="Drawspace home"
     >
-      <span className="flex size-8 items-center justify-center rounded-[10px] bg-primary text-primary-foreground shadow-sm">
-        <svg
-          width="21"
-          height="21"
-          viewBox="0 0 24 24"
-          fill="none"
-          aria-hidden="true"
-        >
-          <path
-            d="M5 6.5 16 4l3.5 11L8 19.5 5 6.5Z"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinejoin="round"
-          />
-          <path
-            d="m9 9 9-2M8 15l9-3"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-          />
-        </svg>
-      </span>
+      <svg
+        width="32"
+        height="32"
+        viewBox="2 2 60 60"
+        fill="none"
+        aria-hidden="true"
+        className="size-8 shrink-0 rounded-lg shadow-sm"
+      >
+        <rect width="60" height="60" x="2" y="2" fill="#5149ae" rx="15" />
+        <rect width="60" height="56.5" x="2" y="2" fill="#6960d7" rx="15" />
+        <path
+          stroke="#fbfaf8"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          strokeWidth="7.5"
+          d="M45 30.5a14 14 0 0 1-14 14H19.5v-28H31"
+        />
+        <circle cx="40.9" cy="20.6" r="4.4" fill="#e4dffc" />
+      </svg>
       {!compact && (
         <span className="text-lg">
           drawspace<span className="text-primary">.</span>

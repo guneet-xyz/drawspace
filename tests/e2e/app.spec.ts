@@ -76,6 +76,27 @@ test("favicon and web manifest metadata and static assets are served cleanly", a
   }
 })
 
+test("in-app brand logo renders the Bezier Anchor Monogram cleanly", async ({
+  page,
+}) => {
+  await page.goto("/")
+  const logo = page.getByRole("link", { name: "Drawspace home" })
+  await expect(logo).toBeVisible()
+  await expect(logo).toContainText("drawspace.")
+
+  const mark = logo.locator('svg[aria-hidden="true"]')
+  await expect(mark).toBeVisible()
+  await expect(mark).toHaveAttribute("viewBox", "2 2 60 60")
+  await expect(mark.locator('rect[fill="#5149ae"]')).toHaveCount(1)
+  await expect(mark.locator('rect[fill="#6960d7"]')).toHaveCount(1)
+  await expect(mark.locator('path[stroke="#fbfaf8"]')).toHaveCount(1)
+  await expect(mark.locator('circle[fill="#e4dffc"]')).toHaveCount(1)
+
+  const box = await mark.boundingBox()
+  expect(box?.width).toBeCloseTo(32, 0)
+  expect(box?.height).toBeCloseTo(32, 0)
+})
+
 test("Discord login is opt-in, starts a full-page OAuth flow, and reports safe errors", async ({
   page,
 }) => {
