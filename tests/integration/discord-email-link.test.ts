@@ -343,4 +343,112 @@ describe("Discord connection by email confirmation", () => {
       `${origin}/login?discord_error=link_expired`,
     )
   })
+
+  it("cancels and rejects oversized chunked confirmation bodies without Content-Length", async () => {
+    const totalChunks = 20
+    const chunk = new Uint8Array(1024).fill(0x61)
+    let pulled = 0
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulled++
+          if (pulled > totalChunks) {
+            controller.close()
+            return
+          }
+          controller.enqueue(chunk)
+        },
+        cancel() {
+          cancelled = true
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const req = new NextRequest(`${origin}/api/auth/discord/confirm`, {
+      method: "POST",
+      headers: {
+        origin,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+      body: stream,
+      duplex: "half",
+    } as ConstructorParameters<typeof NextRequest>[1])
+    expect(req.headers.get("content-length")).toBeNull()
+
+    const response = await confirmPost(req)
+    expect(response.status).toBe(413)
+    expect(cancelled).toBe(true)
+    expect(pulled).toBe(5)
+    expect(pulled).toBeLessThan(totalChunks)
+    expect(createSession).not.toHaveBeenCalled()
+  })
+
+  it("rejects requests declaring Content-Length over 4096 bytes without reading the body", async () => {
+    let pulled = 0
+    const stream = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulled++
+          controller.enqueue(new Uint8Array(16).fill(0x61))
+          controller.close()
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const req = new NextRequest(`${origin}/api/auth/discord/confirm`, {
+      method: "POST",
+      headers: {
+        origin,
+        "content-type": "application/x-www-form-urlencoded",
+        "content-length": "4097",
+      },
+      body: stream,
+      duplex: "half",
+    } as ConstructorParameters<typeof NextRequest>[1])
+
+    const response = await confirmPost(req)
+    expect(response.status).toBe(413)
+    expect(pulled).toBe(0)
+    expect(createSession).not.toHaveBeenCalled()
+  })
+
+  it("handles empty bodies and accepts valid submissions up to 4096 bytes", async () => {
+    const emptyReq = new NextRequest(`${origin}/api/auth/discord/confirm`, {
+      method: "POST",
+      headers: {
+        origin,
+        "content-type": "application/x-www-form-urlencoded",
+      },
+    })
+    expect(emptyReq.body).toBeNull()
+    const emptyRes = await confirmPost(emptyReq)
+    expect(emptyRes.status).toBe(303)
+    expect(emptyRes.headers.get("location")).toBe(
+      `${origin}/login?discord_error=link_expired`,
+    )
+
+    const user = await localUser()
+    await discordLogin(discordProfile(user.email))
+    const value = emailedToken()
+    const prefixBody = `token=${value}&pad=`
+    const exactBody = prefixBody + "a".repeat(4096 - prefixBody.length)
+    expect(Buffer.byteLength(exactBody, "utf8")).toBe(4096)
+
+    const okRes = await confirmPost(
+      new NextRequest(`${origin}/api/auth/discord/confirm`, {
+        method: "POST",
+        headers: {
+          origin,
+          "content-type": "application/x-www-form-urlencoded",
+        },
+        body: exactBody,
+      }),
+    )
+    expect(okRes.status).toBe(303)
+    expect(okRes.headers.get("location")).toBe(
+      `${origin}/app/settings?discord_connected=true`,
+    )
+    expect(createSession).toHaveBeenCalledWith(user.id)
+  })
 })
