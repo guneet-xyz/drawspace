@@ -5,6 +5,77 @@ const origin = process.env.E2E_BASE_URL || "http://localhost:3000"
 const headers = { Origin: origin }
 const password = "testing-a-strong-password"
 
+test("favicon and web manifest metadata and static assets are served cleanly", async ({
+  page,
+}) => {
+  await page.goto("/")
+  await expect(page.locator('head link[rel="icon"]')).not.toHaveCount(0)
+  await expect(
+    page.locator('head link[rel="icon"][href="/favicon.svg"]'),
+  ).toHaveAttribute("type", "image/svg+xml")
+  await expect(
+    page.locator('head link[rel="icon"][href="/favicon.ico"]'),
+  ).toHaveCount(1)
+  await expect(
+    page.locator(
+      'head link[rel="apple-touch-icon"][href="/apple-touch-icon.png"]',
+    ),
+  ).toHaveCount(1)
+  await expect(
+    page.locator('head link[rel="manifest"][href="/site.webmanifest"]'),
+  ).toHaveCount(1)
+  await expect(page.locator('head meta[name="theme-color"]')).toHaveAttribute(
+    "content",
+    "#6960d7",
+  )
+
+  const iconChecks: Array<[string, RegExp]> = [
+    ["/favicon.ico", /image\/(x-icon|vnd\.microsoft\.icon)/i],
+    ["/favicon.svg", /image\/svg\+xml/i],
+    ["/favicon-16.png", /image\/png/i],
+    ["/favicon-32.png", /image\/png/i],
+    ["/apple-touch-icon.png", /image\/png/i],
+  ]
+  for (const [assetPath, expectedType] of iconChecks) {
+    const response = await page.request.get(assetPath)
+    expect(response.status(), assetPath).toBe(200)
+    expect(response.headers()["content-type"], assetPath).toMatch(expectedType)
+    expect((await response.body()).byteLength, assetPath).toBeGreaterThan(0)
+  }
+
+  const manifestResponse = await page.request.get("/site.webmanifest")
+  expect(manifestResponse.status()).toBe(200)
+  expect(manifestResponse.headers()["content-type"]).toMatch(
+    /application\/(manifest\+)?json/i,
+  )
+  const manifestBody = await manifestResponse.text()
+  expect(manifestBody.length).toBeGreaterThan(0)
+  const manifest = JSON.parse(manifestBody) as {
+    name: string
+    short_name: string
+    start_url: string
+    display: string
+    theme_color: string
+    background_color: string
+    icons: Array<{ src: string; sizes: string; type: string }>
+  }
+  expect(manifest.name).toBe("Drawspace")
+  expect(manifest.short_name).toBe("Drawspace")
+  expect(manifest.start_url).toBe("/")
+  expect(manifest.display).toBe("standalone")
+  expect(manifest.theme_color).toBe("#6960d7")
+  expect(manifest.background_color).toBe("#fbfaf8")
+  expect(manifest.icons.length).toBeGreaterThan(0)
+  for (const icon of manifest.icons) {
+    const iconResponse = await page.request.get(icon.src)
+    expect(iconResponse.status(), icon.src).toBe(200)
+    expect(iconResponse.headers()["content-type"], icon.src).toMatch(
+      /image\/png/i,
+    )
+    expect((await iconResponse.body()).byteLength, icon.src).toBeGreaterThan(0)
+  }
+})
+
 test("Discord login is opt-in, starts a full-page OAuth flow, and reports safe errors", async ({
   page,
 }) => {
