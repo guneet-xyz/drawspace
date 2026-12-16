@@ -6,6 +6,18 @@
 
 - Add **Forgot password?** reset links and passwordless email sign-in links, and track verified email addresses ([#8](https://github.com/guneet-xyz/drawspace/issues/8)).
 
+## [0.5.1](https://github.com/guneet-xyz/drawspace/compare/v0.5.0...v0.5.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **security:** scope email-confirm rate limiting to prevent global user lockout ([#53](https://github.com/guneet-xyz/drawspace/issues/53)) ([6b6558f](https://github.com/guneet-xyz/drawspace/commit/6b6558fd356122b6c7c43c8c0a0fa192b976cc80))
+
+
+### Performance Improvements
+
+* **db:** index favorites(user_id, drawing_id) and drawings name sort order ([#51](https://github.com/guneet-xyz/drawspace/issues/51)) ([ecc2f95](https://github.com/guneet-xyz/drawspace/commit/ecc2f952938ea8c5b0bf49fe58a3bea2481a0a1b))
+
 ## [0.5.0](https://github.com/guneet-xyz/drawspace/compare/v0.4.4...v0.5.0) (2026-12-15)
 
 
