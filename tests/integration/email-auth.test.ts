@@ -75,11 +75,20 @@ async function account(id: string) {
   return row
 }
 
-function post(path: string, data: unknown, requestOrigin = origin) {
+function post(
+  path: string,
+  data: unknown,
+  requestOrigin = origin,
+  extraHeaders: Record<string, string> = {},
+) {
   return apiPost(
     new NextRequest(`${origin}/api/${path}`, {
       method: "POST",
-      headers: { origin: requestOrigin, "content-type": "application/json" },
+      headers: {
+        origin: requestOrigin,
+        "content-type": "application/json",
+        ...extraHeaders,
+      },
       body: JSON.stringify(data),
     }),
     { params: Promise.resolve({ path: path.split("/") }) },
@@ -106,11 +115,12 @@ async function requestLink(
 
 beforeEach(async () => {
   vi.stubEnv("APP_URL", origin)
+  vi.stubEnv("TRUST_PROXY", undefined)
   vi.mocked(createSession).mockReset()
   vi.mocked(hashPassword).mockClear()
   vi.mocked(mailEnabled).mockReset().mockReturnValue(true)
   vi.mocked(sendEmail).mockReset().mockResolvedValue(undefined)
-  await sql`DELETE FROM rate_limits WHERE key LIKE 'email-confirm:%'`
+  await sql`DELETE FROM rate_limits WHERE key LIKE 'email-confirm:%' OR key LIKE 'email-confirm-token:%'`
 })
 afterEach(() => vi.unstubAllEnvs())
 afterAll(async () => {
@@ -266,48 +276,219 @@ describe("password reset", () => {
 })
 
 describe("confirmation rate limiting", () => {
-  it("rate-limits password reset confirmation with a bounded per-purpose bucket", async () => {
-    for (let i = 0; i < 30; i++)
+  it("does not allow unauthenticated invalid bursts to lock out legitimate confirmations or grow rate_limits when TRUST_PROXY is unset", async () => {
+    const resetUser = await user()
+    const signInUser = await user()
+    const validResetToken = await requestLink("password-reset", resetUser.email)
+    const validSignInToken = await requestLink(
+      "email-sign-in",
+      signInUser.email,
+    )
+    vi.mocked(hashPassword).mockClear()
+
+    // Flood both confirm endpoints with 40+ invalid/bogus requests (even with X-Forwarded-For).
+    for (let i = 0; i < 45; i++) {
       expect(
         (
-          await post("auth/password-reset/confirm", {
-            token: token(),
-            password: "brand-new-password",
+          await post(
+            "auth/password-reset/confirm",
+            { token: token(), password: "brand-new-password" },
+            origin,
+            { "x-forwarded-for": "203.0.113.10" },
+          )
+        ).status,
+      ).toBe(400)
+      expect(
+        (
+          await post("auth/email-sign-in/confirm", { token: token() }, origin, {
+            "x-forwarded-for": "203.0.113.10",
           })
         ).status,
       ).toBe(400)
+    }
+
     expect(hashPassword).not.toHaveBeenCalled()
     expect(
+      await sql`
+        SELECT key FROM rate_limits
+        WHERE key LIKE 'email-confirm:%' OR key LIKE 'email-confirm-token:%'
+      `,
+    ).toHaveLength(0)
+
+    // Legitimate users still confirm cleanly with HTTP 200.
+    expect(
       (
-        await post("auth/password-reset/confirm", {
-          token: token(),
-          password: "brand-new-password",
-        })
+        await post(
+          "auth/password-reset/confirm",
+          { token: validResetToken, password: "brand-new-password" },
+          origin,
+          { "x-forwarded-for": "203.0.113.10" },
+        )
+      ).status,
+    ).toBe(200)
+    expect(hashPassword).toHaveBeenCalledTimes(1)
+
+    expect(
+      (
+        await post(
+          "auth/email-sign-in/confirm",
+          { token: validSignInToken },
+          origin,
+          { "x-forwarded-for": "203.0.113.10" },
+        )
+      ).status,
+    ).toBe(200)
+  })
+
+  it("rate-limits confirmation per rightmost X-Forwarded-For IP when TRUST_PROXY=true without blocking other IPs", async () => {
+    vi.stubEnv("TRUST_PROXY", "true")
+    const attackerIp = "203.0.113.10"
+    const victimIp = "198.51.100.20"
+    const resetUser = await user()
+    const signInUser = await user()
+    const validResetToken = await requestLink("password-reset", resetUser.email)
+    const validSignInToken = await requestLink(
+      "email-sign-in",
+      signInUser.email,
+    )
+    vi.mocked(hashPassword).mockClear()
+
+    // Rotate spoofed leftmost IPs while keeping rightmost trusted proxy IP constant.
+    for (let i = 0; i < 30; i++) {
+      expect(
+        (
+          await post(
+            "auth/password-reset/confirm",
+            { token: token(), password: "brand-new-password" },
+            origin,
+            { "x-forwarded-for": `10.0.0.${i + 1}, ${attackerIp}` },
+          )
+        ).status,
+      ).toBe(400)
+    }
+    expect(hashPassword).not.toHaveBeenCalled()
+
+    // Attacker IP is now rate-limited on password_reset...
+    expect(
+      (
+        await post(
+          "auth/password-reset/confirm",
+          { token: token(), password: "brand-new-password" },
+          origin,
+          { "x-forwarded-for": `10.0.0.99, ${attackerIp}` },
+        )
       ).status,
     ).toBe(429)
     expect(hashPassword).not.toHaveBeenCalled()
-    const rows = await sql<{ key: string }[]>`
-      SELECT key FROM rate_limits WHERE key LIKE 'email-confirm:%'
-    `
-    expect(rows.map((row) => row.key)).toEqual(["email-confirm:password_reset"])
-    // Separate purpose bucket remains unaffected.
+
+    // ...while a legitimate user from IP B confirms password reset cleanly.
     expect(
-      (await post("auth/email-sign-in/confirm", { token: token() })).status,
-    ).toBe(400)
+      (
+        await post(
+          "auth/password-reset/confirm",
+          { token: validResetToken, password: "brand-new-password" },
+          origin,
+          { "x-forwarded-for": victimIp },
+        )
+      ).status,
+    ).toBe(200)
+    expect(hashPassword).toHaveBeenCalledTimes(1)
+
+    // Same isolation for email-sign-in confirmation: attacker IP hits 429, IP B succeeds.
+    for (let i = 0; i < 30; i++) {
+      expect(
+        (
+          await post("auth/email-sign-in/confirm", { token: token() }, origin, {
+            "x-forwarded-for": `10.1.0.${i + 1}, ${attackerIp}`,
+          })
+        ).status,
+      ).toBe(400)
+    }
+    expect(
+      (
+        await post("auth/email-sign-in/confirm", { token: token() }, origin, {
+          "x-forwarded-for": attackerIp,
+        })
+      ).status,
+    ).toBe(429)
+    expect(
+      (
+        await post(
+          "auth/email-sign-in/confirm",
+          { token: validSignInToken },
+          origin,
+          { "x-forwarded-for": victimIp },
+        )
+      ).status,
+    ).toBe(200)
+
+    const ipRows = await sql<{ key: string }[]>`
+      SELECT key FROM rate_limits WHERE key LIKE 'email-confirm:%' ORDER BY key
+    `
+    expect(ipRows.map((row) => row.key)).toEqual(
+      [
+        `email-confirm:password_reset:ip:${hashToken(attackerIp)}`,
+        `email-confirm:password_reset:ip:${hashToken(victimIp)}`,
+        `email-confirm:sign_in:ip:${hashToken(attackerIp)}`,
+        `email-confirm:sign_in:ip:${hashToken(victimIp)}`,
+      ].sort(),
+    )
   })
 
-  it("rate-limits email sign-in confirmation with a bounded per-purpose bucket", async () => {
-    for (let i = 0; i < 30; i++)
-      expect(
-        (await post("auth/email-sign-in/confirm", { token: token() })).status,
-      ).toBe(400)
-    expect(
-      (await post("auth/email-sign-in/confirm", { token: token() })).status,
-    ).toBe(429)
-    const rows = await sql<{ key: string }[]>`
-      SELECT key FROM rate_limits WHERE key LIKE 'email-confirm:%'
-    `
-    expect(rows.map((row) => row.key)).toEqual(["email-confirm:sign_in"])
+  it("throttles concurrent password-reset attempts on a single valid token without affecting other users", async () => {
+    const userA = await user()
+    const userB = await user()
+    const tokenA = await requestLink("password-reset", userA.email)
+    const tokenB = await requestLink("password-reset", userB.email)
+    vi.mocked(hashPassword).mockClear()
+
+    const realHashPassword = vi.mocked(hashPassword).getMockImplementation()!
+    let releaseHash!: () => void
+    const hashGate = new Promise<void>((resolve) => {
+      releaseHash = resolve
+    })
+    let hashingStarted = 0
+    vi.mocked(hashPassword).mockImplementation(async (password: string) => {
+      hashingStarted++
+      if (hashingStarted > 3) releaseHash()
+      await hashGate
+      return realHashPassword(password)
+    })
+
+    let responses: Response[]
+    try {
+      let finished = 0
+      responses = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          post("auth/password-reset/confirm", {
+            token: tokenA,
+            password: "brand-new-password",
+          }).then((response) => {
+            finished++
+            if (finished === 5) releaseHash()
+            return response
+          }),
+        ),
+      )
+    } finally {
+      releaseHash()
+      vi.mocked(hashPassword).mockImplementation(realHashPassword)
+    }
+
+    expect(responses.map((response) => response.status).sort()).toEqual([
+      200, 400, 400, 429, 429, 429, 429, 429,
+    ])
+    expect(hashPassword).toHaveBeenCalledTimes(3)
+    expect(createSession).toHaveBeenCalledTimes(1)
+    expect(createSession).toHaveBeenCalledWith(userA.id)
+
+    // Another user's valid reset token remains completely unaffected.
+    const responseB = await post("auth/password-reset/confirm", {
+      token: tokenB,
+      password: "user-b-new-password",
+    })
+    expect(responseB.status).toBe(200)
+    expect(createSession).toHaveBeenCalledWith(userB.id)
   })
 })
 

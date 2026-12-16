@@ -9,6 +9,7 @@ services:
       DATABASE_URL: postgres://drawspace:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/drawspace
       APP_URL: ${APP_URL:-http://localhost:3000}
       COOKIE_SECURE: ${COOKIE_SECURE:-false}
+      TRUST_PROXY: ${TRUST_PROXY:-false}
       ALLOW_REGISTRATION: ${ALLOW_REGISTRATION:-true}
       DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID:-}
       DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET:-}

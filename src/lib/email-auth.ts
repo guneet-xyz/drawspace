@@ -117,31 +117,37 @@ function consume(tx: TransactionSql, purpose: EmailLinkPurpose, value: string) {
   `
 }
 
+export type ConfirmPasswordResetResult =
+  { status: "ok"; user: User } | { status: "invalid" } | { status: "limited" }
+
 /** Sets a new password, signs out every session and invalidates other links. */
 export async function confirmPasswordReset(
   value: string,
   password: string,
-): Promise<User | null> {
-  if (!LINK_TOKEN.test(value)) return null
+): Promise<ConfirmPasswordResetResult> {
+  if (!LINK_TOKEN.test(value)) return { status: "invalid" }
+  const tokenHash = hashToken(value)
   const [valid] = await sql`
     SELECT 1 FROM email_tokens
-    WHERE token_hash = ${hashToken(value)} AND purpose = 'password_reset' AND expires_at > now()
+    WHERE token_hash = ${tokenHash} AND purpose = 'password_reset' AND expires_at > now()
   `
-  if (!valid) return null
+  if (!valid) return { status: "invalid" }
+  if (!(await consumeRateLimit(`email-confirm-token:${tokenHash}`, 3, 900)))
+    return { status: "limited" }
   const passwordHash = await hashPassword(password)
   return sql.begin(async (tx) => {
     const [link] = await consume(tx, "password_reset", value)
-    if (!link) return null
+    if (!link) return { status: "invalid" }
     const [user] = await tx<User[]>`
       UPDATE users SET password_hash = ${passwordHash},
         email_verified_at = coalesce(email_verified_at, now())
       WHERE id = ${link.user_id} AND email = ${link.email}
       RETURNING id, name, email
     `
-    if (!user) return null
+    if (!user) return { status: "invalid" }
     await tx`DELETE FROM sessions WHERE user_id = ${user.id}`
     await tx`DELETE FROM email_tokens WHERE user_id = ${user.id}`
-    return user
+    return { status: "ok", user }
   })
 }
 
