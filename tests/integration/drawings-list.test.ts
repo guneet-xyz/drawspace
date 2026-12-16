@@ -156,6 +156,34 @@ afterAll(async () => {
 })
 
 describe("getDrawings & GET /api/workspaces/:id/drawings", () => {
+  it("has indexes covering favorites(user_id, drawing_id) and drawings name sort order", async () => {
+    const [favoritesIdx] = await sql<{ indexname: string; indexdef: string }[]>`
+      SELECT indexname, indexdef
+      FROM pg_indexes
+      WHERE schemaname = current_schema()
+        AND tablename = 'favorites'
+        AND indexname = 'favorites_user_idx'
+    `
+    expect(favoritesIdx).toBeDefined()
+    expect(favoritesIdx.indexdef).toMatch(
+      /ON .*favorites USING btree \(user_id, drawing_id\)/i,
+    )
+
+    const [drawingsTitleIdx] = await sql<
+      { indexname: string; indexdef: string }[]
+    >`
+      SELECT indexname, indexdef
+      FROM pg_indexes
+      WHERE schemaname = current_schema()
+        AND tablename = 'drawings'
+        AND indexname = 'drawings_workspace_title_idx'
+    `
+    expect(drawingsTitleIdx).toBeDefined()
+    expect(drawingsTitleIdx.indexdef).toMatch(
+      /ON .*drawings USING btree \(workspace_id, lower\(\(title\)::text\), title, id\)/i,
+    )
+  })
+
   it("paginates, filters by favorites and escaped search, sorts deterministically, omits inline thumbnails, and formats ISO updated_at", async () => {
     const owner = await createUser("Owner")
     const outsider = await createUser("Outsider")
