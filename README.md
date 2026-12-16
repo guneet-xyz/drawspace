@@ -52,6 +52,8 @@ If port 3000 is occupied, set both `PORT=3100` and `APP_URL=http://localhost:310
 
 Place the application behind an HTTPS reverse proxy (Caddy, Traefik, or Nginx), set `APP_URL=https://draw.example.com`, and set `COOKIE_SECURE=true`. Configure the proxy to allow request bodies up to 16 MB. Add edge rate limiting for registration/login. The database is not published to the host by the default Compose configuration.
 
+Set `TRUST_PROXY=true` **only** when Drawspace sits directly behind a single trusted reverse proxy that overwrites or appends the real client IP to `X-Forwarded-For`. When enabled, Drawspace reads the rightmost entry of `X-Forwarded-For` to enforce per-IP rate limiting (30 attempts per 15 minutes) on email confirmation endpoints. Leave `TRUST_PROXY=false` (the default) whenever clients can connect directly to the app or through untrusted proxies, so spoofed `X-Forwarded-For` headers are ignored.
+
 `ALLOW_REGISTRATION=false` disables new registrations without affecting existing accounts or guest mode. Members must have an account on this instance before they can be added; there is no email delivery service or invitation email dependency.
 
 Shared links are bearer credentials. Anyone who has a link can view and download its drawing until it expires or is revoked. Avoid recording full `/share/…` URLs in proxy analytics/access logs. Share pages use `Referrer-Policy: no-referrer` and tokens are stored hashed in the database. A user who already downloaded a drawing retains their copy after revocation.
@@ -98,7 +100,7 @@ Without email delivery, the **Forgot password?** and **Email me a sign-in link**
 
 **Verified email addresses.** Drawspace records when an account's address is first proven: by a reset or sign-in link, a Discord email confirmation, or an account created through Discord. Addresses registered with a password are not verified at signup, so someone could register your address first and know its password. The first time an email sign-in link verifies an address, it signs out every other session and offers to **turn off password sign-in**. A password reset replaces the password and signs out everywhere.
 
-**Limits.** Each address can request at most 3 links of each kind per hour, counted whether or not an account exists, and each account at most 3 Discord confirmations per hour. The instance sends at most 200 emails per hour. A new link of the same kind invalidates the previous one. Tokens are stored hashed. Signup already reveals whether an address is registered, so request responses don't attempt timing-level secrecy; a delivery failure is reported as an error. Delivery errors are not logged verbatim, and Drawspace does not process bounce or complaint notifications.
+**Limits.** Each address can request at most 3 links of each kind per hour, counted whether or not an account exists, and each account at most 3 Discord confirmations per hour. The instance sends at most 200 emails per hour. A new link of the same kind invalidates the previous one. Password reset confirmations also throttle repeated attempts on the same valid token (3 attempts per 15 minutes) and, when `TRUST_PROXY=true`, rate-limit confirmation requests per client IP (30 attempts per 15 minutes). Tokens are stored hashed. Signup already reveals whether an address is registered, so request responses don't attempt timing-level secrecy; a delivery failure is reported as an error. Delivery errors are not logged verbatim, and Drawspace does not process bounce or complaint notifications.
 
 ### Backups and upgrades
 

@@ -4,6 +4,7 @@ import type { TransactionSql } from "postgres"
 import { z } from "zod"
 
 import { createSession, getUser, SESSION_COOKIE } from "@/lib/auth"
+import { getClientIp } from "@/lib/client-ip"
 import { hashPassword, hashToken, token, verifyPassword } from "@/lib/crypto"
 import {
   getDrawing,
@@ -18,6 +19,7 @@ import {
   confirmPasswordReset,
   requestEmailLink,
 } from "@/lib/email-auth"
+import { LINK_TOKEN } from "@/lib/email-links"
 import { mailEnabled } from "@/lib/mail"
 import { canEdit, canManage, canManageMember } from "@/lib/permissions"
 import { consumeRateLimit } from "@/lib/rate-limit"
@@ -234,27 +236,53 @@ async function handle(
           return ok()
         }
         if (action === "confirm") {
-          await rateLimit(`email-confirm:${purpose}`, 30, 900)
-          let user
-          if (purpose === "password_reset") {
-            const data = z
-              .object({ token: z.string().max(100), password: passwordSchema })
-              .parse(await body(req))
-            user = await confirmPasswordReset(data.token, data.password)
-          } else {
-            const data = z
-              .object({
-                token: z.string().max(100),
-                disablePassword: z.boolean().default(false),
-              })
-              .parse(await body(req))
-            user = await confirmEmailSignIn(data.token, data.disablePassword)
-          }
-          if (!user)
+          function invalidLink(): never {
             throw new HttpError(
               400,
               "This link is invalid, expired, or already used. Request a new one.",
             )
+          }
+          const rawBody = await body(req)
+          const clientIp = getClientIp(req)
+          if (purpose === "password_reset") {
+            const data = z
+              .object({ token: z.string().max(100), password: passwordSchema })
+              .parse(rawBody)
+            if (!LINK_TOKEN.test(data.token)) invalidLink()
+            if (clientIp)
+              await rateLimit(
+                `email-confirm:${purpose}:ip:${hashToken(clientIp)}`,
+                30,
+                900,
+              )
+            const result = await confirmPasswordReset(data.token, data.password)
+            if (result.status === "limited")
+              throw new HttpError(
+                429,
+                "Too many attempts. Please try again later.",
+              )
+            if (result.status === "invalid") invalidLink()
+            await createSession(result.user.id)
+            return ok(result.user)
+          }
+          const data = z
+            .object({
+              token: z.string().max(100),
+              disablePassword: z.boolean().default(false),
+            })
+            .parse(rawBody)
+          if (!LINK_TOKEN.test(data.token)) invalidLink()
+          if (clientIp)
+            await rateLimit(
+              `email-confirm:${purpose}:ip:${hashToken(clientIp)}`,
+              30,
+              900,
+            )
+          const user = await confirmEmailSignIn(
+            data.token,
+            data.disablePassword,
+          )
+          if (!user) invalidLink()
           await createSession(user.id)
           return ok(user)
         }
