@@ -1,6 +1,7 @@
 import Link from "next/link"
 
 import { Logo } from "@/components/logo"
+import { ThemeMenu } from "@/components/theme-menu"
 import { Button } from "@/components/ui/button"
 import { getDiscordEmailLink } from "@/lib/discord-email-link"
 
@@ -16,7 +17,10 @@ export default async function ConfirmDiscord({
   const request = await getDiscordEmailLink(token)
   return (
     <main className="flex min-h-dvh flex-col px-6 py-8">
-      <Logo />
+      <div className="flex items-center justify-between">
+        <Logo />
+        <ThemeMenu className="-my-0.5 text-muted-foreground" />
+      </div>
       <div className="m-auto w-full max-w-md py-14">
         <h1 className="text-2xl font-semibold tracking-tight">
           Connect Discord

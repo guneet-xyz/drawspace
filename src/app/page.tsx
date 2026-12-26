@@ -11,16 +11,18 @@ import { redirect } from "next/navigation"
 
 import { IdeaPreview } from "@/components/idea-preview"
 import { Logo } from "@/components/logo"
+import { ThemeMenu } from "@/components/theme-menu"
 import { Button } from "@/components/ui/button"
 import { getUser } from "@/lib/auth"
 
 export default async function Home() {
   if (await getUser()) redirect("/app")
   return (
-    <div className="min-h-dvh bg-[#fbfaf8]">
+    <div className="min-h-dvh bg-paper">
       <header className="mx-auto flex h-22 max-w-6xl items-center justify-between px-6">
         <Logo />
         <div className="flex items-center gap-3">
+          <ThemeMenu className="hidden text-muted-foreground sm:inline-flex" />
           <Button variant="ghost" asChild>
             <Link href="/login">Sign in</Link>
           </Button>
@@ -34,7 +36,7 @@ export default async function Home() {
       <main className="mx-auto max-w-6xl px-6 pb-16">
         <section className="grid items-center gap-12 py-16 lg:grid-cols-2 lg:py-24">
           <div>
-            <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-[#e7e2f3] bg-[#f1eef9] px-3.5 py-1.5 text-xs font-medium text-primary">
+            <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-pill-border bg-pill px-3.5 py-1.5 text-xs font-medium text-primary">
               <Sparkles className="size-3.5" /> A little space for big ideas
             </span>
             <h1 className="max-w-lg text-5xl leading-[1.12] font-semibold tracking-[-0.055em] sm:text-6xl">
@@ -64,8 +66,8 @@ export default async function Home() {
             </div>
           </div>
           <div className="relative">
-            <div className="absolute -inset-8 rounded-full bg-[#e8e1fb]/50 blur-3xl" />
-            <div className="relative -rotate-2 overflow-hidden rounded-2xl border bg-white shadow-[0_24px_80px_-25px_#776ba940]">
+            <div className="absolute -inset-8 rounded-full bg-glow/50 blur-3xl" />
+            <div className="relative -rotate-2 overflow-hidden rounded-2xl border bg-card shadow-[0_24px_80px_-25px_var(--hero-shadow)]">
               <div className="flex items-center justify-between border-b px-5 py-3">
                 <div className="flex items-center gap-2">
                   <span className="size-2 rounded-full bg-[#c0b6ed]" />
@@ -85,7 +87,7 @@ export default async function Home() {
                 <span>∞ possibilities</span>
               </div>
             </div>
-            <span className="absolute right-4 -bottom-6 rotate-3 rounded-lg border border-[#eadca8] bg-[#fff6cd] px-5 py-3 text-sm text-[#927846] shadow-sm">
+            <span className="absolute right-4 -bottom-6 rotate-3 rounded-lg border border-note-border bg-note px-5 py-3 text-sm text-note-foreground shadow-sm">
               a messy idea is a good start ✨
             </span>
           </div>
@@ -108,7 +110,7 @@ export default async function Home() {
               text: "Create read-only links, set an expiry, and revoke access whenever you need.",
             },
           ].map(({ icon: Icon, title, text }) => (
-            <div key={title} className="rounded-2xl border bg-white/70 p-6">
+            <div key={title} className="rounded-2xl border bg-card/70 p-6">
               <span className="mb-4 flex size-10 items-center justify-center rounded-xl bg-secondary text-primary">
                 <Icon className="size-5" />
               </span>
@@ -130,6 +132,8 @@ export default async function Home() {
         >
           Built with open-source Excalidraw ↗
         </a>
+        {/* The header has no room for this on a phone. */}
+        <ThemeMenu showLabel className="-ml-3 sm:hidden" />
       </footer>
     </div>
   )

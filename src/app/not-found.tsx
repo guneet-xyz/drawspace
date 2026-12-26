@@ -6,9 +6,11 @@ import { Button } from "@/components/ui/button"
 
 export default function NotFound() {
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center bg-[#faf9fd] px-6 text-center">
+    <main className="flex min-h-dvh flex-col items-center justify-center bg-wash px-6 text-center">
       <Logo />
-      <span className="mt-14 text-6xl font-semibold text-primary/30">404</span>
+      <span className="mt-14 text-6xl font-semibold text-primary/30 dark:text-primary/60">
+        404
+      </span>
       <h1 className="mt-5 text-2xl font-semibold tracking-tight">
         This space is a little empty
       </h1>

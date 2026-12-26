@@ -1,5 +1,7 @@
-import type { Metadata, Viewport } from "next"
-import { Toaster } from "sonner"
+import type { Metadata } from "next"
+
+import { ThemedToaster } from "@/components/themed-toaster"
+import { THEME_INIT_SCRIPT } from "@/lib/theme"
 
 import "./globals.css"
 
@@ -25,18 +27,18 @@ export const metadata: Metadata = {
   manifest: "/site.webmanifest",
 }
 
-export const viewport: Viewport = {
-  themeColor: "#6960d7",
-}
-
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    // The inline script sets data-theme before React hydrates.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body>
         {children}
-        <Toaster richColors position="bottom-right" closeButton />
+        <ThemedToaster />
       </body>
     </html>
   )

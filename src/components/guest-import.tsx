@@ -47,7 +47,7 @@ export function GuestImport({ workspaceId }: { workspaceId: string }) {
     }
   }
   return (
-    <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-[#ddd7f2] bg-secondary/40 p-4">
+    <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-tint-border-strong bg-secondary/40 p-4">
       <HardDrive className="size-4 text-primary" />
       <div className="min-w-0 flex-1">
         <p className="text-xs font-medium">Your guest sketch is still here</p>

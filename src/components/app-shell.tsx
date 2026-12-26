@@ -20,6 +20,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 
 import { Logo } from "@/components/logo"
+import { ThemeMenu } from "@/components/theme-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -97,8 +98,8 @@ export function AppShell({
         <Logo href="/app" className="mb-8 ml-1" />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button className="mb-7 flex w-full items-center gap-3 rounded-xl border bg-white p-3 text-left shadow-xs">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-[#eeebfa] text-sm font-semibold text-primary">
+            <button className="mb-7 flex w-full items-center gap-3 rounded-xl border bg-card p-3 text-left shadow-xs">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-tint-strong text-sm font-semibold text-primary">
                 {workspace ? (
                   initials(workspace.name)
                 ) : (
@@ -150,7 +151,7 @@ export function AppShell({
               onClick={() => setMobileOpen(false)}
               className={cn(
                 "flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
-                active && "bg-[#eeebfa] font-medium text-primary",
+                active && "bg-tint-strong font-medium text-primary",
               )}
             >
               <Icon className="size-4" />
@@ -191,7 +192,7 @@ export function AppShell({
           </div>
         </div>
         <div className="mt-auto pt-10">
-          <div className="mb-5 rounded-xl border border-[#e9e4f4] bg-[#f3f0fa] p-4">
+          <div className="mb-5 rounded-xl border border-tint-border bg-tint p-4">
             <PencilLine className="mb-2 size-4 text-primary" />
             <p className="text-xs font-medium">Just want to doodle?</p>
             <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
@@ -207,7 +208,7 @@ export function AppShell({
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button className="flex w-full items-center gap-3 rounded-lg p-2 text-left hover:bg-accent">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[#e8e4f3] text-[11px] font-semibold text-[#776797]">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-avatar text-[11px] font-semibold text-avatar-foreground">
                   {initials(user.name)}
                 </span>
                 <span className="min-w-0 flex-1">
@@ -238,12 +239,12 @@ export function AppShell({
     )
   }
   return (
-    <div className="flex min-h-dvh bg-[#fdfdfd]">
-      <aside className="fixed inset-y-0 left-0 hidden w-60 border-r bg-[#fafafa] lg:block">
+    <div className="flex min-h-dvh bg-app">
+      <aside className="fixed inset-y-0 left-0 hidden w-60 border-r bg-sidebar lg:block">
         {sidebar()}
       </aside>
       <div className="min-w-0 flex-1 lg:ml-60">
-        <header className="flex h-17 items-center justify-between gap-4 border-b bg-white px-5 sm:px-9">
+        <header className="flex h-17 items-center justify-between gap-4 border-b bg-card px-5 sm:px-9">
           <div className="flex min-w-0 items-center gap-3">
             <Button
               size="icon"
@@ -268,6 +269,7 @@ export function AppShell({
             {workspace && (
               <Badge className="hidden sm:inline-flex">{workspace.role}</Badge>
             )}
+            <ThemeMenu className="-mr-2 text-muted-foreground" />
           </div>
         </header>
         {children}

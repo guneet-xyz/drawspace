@@ -346,6 +346,12 @@ export function Dashboard({
       setBusy(false)
     }
   }
+  function hasPreview(drawing: Drawing) {
+    return (
+      drawing.has_thumbnail &&
+      !failedThumbnails[`${drawing.id}:${drawing.version}`]
+    )
+  }
   function menu(drawing: Drawing) {
     return (
       <DropdownMenu>
@@ -416,7 +422,7 @@ export function Dashboard({
         )}
       </div>
       {!favorites && editable && (
-        <section className="relative mb-9 flex overflow-hidden rounded-2xl border border-[#e9e4f4] bg-[#f6f4fc] p-6 sm:p-7">
+        <section className="relative mb-9 flex overflow-hidden rounded-2xl border border-tint-border bg-tint-soft p-6 sm:p-7">
           <div className="relative z-10">
             <span className="mb-3 inline-flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-primary uppercase">
               <Sparkles className="size-3" />A little inspiration
@@ -424,7 +430,7 @@ export function Dashboard({
             <h2 className="text-lg font-semibold tracking-tight">
               Big ideas start with small scribbles.
             </h2>
-            <p className="mt-2 max-w-sm text-xs leading-5 text-[#8a83a1]">
+            <p className="mt-2 max-w-sm text-xs leading-5 text-tint-foreground">
               Don’t wait for the perfect idea. Start with a shape, a line,
               <br className="hidden sm:block" /> or a thought — and see where it
               takes you.
@@ -525,13 +531,13 @@ export function Dashboard({
       ) : loading && drawings.length === 0 ? (
         <div
           role="status"
-          className="flex items-center justify-center gap-2 rounded-2xl border border-dashed bg-[#fcfbfe] px-6 py-16 text-sm text-muted-foreground"
+          className="flex items-center justify-center gap-2 rounded-2xl border border-dashed bg-well px-6 py-16 text-sm text-muted-foreground"
         >
           <Loader2 className="size-4 animate-spin" />
           Loading drawings...
         </div>
       ) : drawings.length === 0 ? (
-        <div className="rounded-2xl border border-dashed bg-[#fcfbfe] px-6 py-12 text-center">
+        <div className="rounded-2xl border border-dashed bg-well px-6 py-12 text-center">
           <IdeaPreview kind="blank" className="mx-auto h-36 w-60" />
           <h2 className="text-base font-medium">
             {activeSearch
@@ -572,7 +578,7 @@ export function Dashboard({
             className={cn(
               view === "grid"
                 ? "grid gap-5 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
-                : "overflow-hidden rounded-xl border bg-white",
+                : "overflow-hidden rounded-xl border bg-card",
               loading && "opacity-60 transition-opacity",
             )}
           >
@@ -580,16 +586,18 @@ export function Dashboard({
               view === "grid" ? (
                 <article
                   key={drawing.id}
-                  className="group overflow-hidden rounded-xl border bg-white transition-all hover:border-[#d4cdeb] hover:shadow-[0_5px_20px_-7px_#766a9a25]"
+                  className="group overflow-hidden rounded-xl border bg-card transition-all hover:border-tint-border-hover hover:shadow-[0_5px_20px_-7px_var(--card-shadow)]"
                 >
                   <div className="relative">
                     <Link
                       href={`/app/drawings/${drawing.id}`}
-                      className="block h-44 overflow-hidden border-b bg-[#fcfbfe]"
+                      className={cn(
+                        "block h-44 overflow-hidden border-b bg-well",
+                        hasPreview(drawing) && "dark:bg-thumbnail",
+                      )}
                       aria-label={`Open ${drawing.title}`}
                     >
-                      {drawing.has_thumbnail &&
-                      !failedThumbnails[`${drawing.id}:${drawing.version}`] ? (
+                      {hasPreview(drawing) ? (
                         <img
                           src={`/api/drawings/${drawing.id}/thumbnail?v=${drawing.version}`}
                           alt=""
@@ -601,7 +609,7 @@ export function Dashboard({
                               [`${drawing.id}:${drawing.version}`]: true,
                             }))
                           }
-                          className="size-full object-contain p-4 transition-transform group-hover:scale-[1.03]"
+                          className="size-full object-contain p-4 transition-transform group-hover:scale-[1.03] dark:mix-blend-multiply"
                         />
                       ) : (
                         <IdeaPreview kind="blank" className="size-full" />
@@ -615,7 +623,7 @@ export function Dashboard({
                           : "Add to favorites"
                       }
                       className={cn(
-                        "absolute top-3 right-3 rounded-md border bg-white/90 p-1.5 shadow-xs transition-opacity focus:opacity-100",
+                        "absolute top-3 right-3 rounded-md border bg-card/90 p-1.5 shadow-xs transition-opacity focus:opacity-100",
                         drawing.favorite
                           ? "text-[#d8a74a]"
                           : "text-muted-foreground opacity-0 group-hover:opacity-100",
