@@ -1,11 +1,12 @@
 "use client"
 
-import { useSyncExternalStore } from "react"
+import { useLayoutEffect, useSyncExternalStore } from "react"
 
 import {
   parseThemePreference,
   resolveTheme,
   THEME_COLORS,
+  THEME_COOKIE,
   THEME_STORAGE_KEY,
   type ResolvedTheme,
   type ThemePreference,
@@ -25,12 +26,20 @@ function getPreference(): ThemePreference {
   }
 }
 
-function getResolved(): ResolvedTheme {
+export function getResolvedTheme(): ResolvedTheme {
   return resolveTheme(getPreference(), window.matchMedia(DARK_QUERY).matches)
 }
 
 function apply() {
-  const theme = getResolved()
+  const theme = getResolvedTheme()
+  const preference = getPreference()
+  try {
+    document.cookie = `${THEME_COOKIE}=${preference}; Path=/; SameSite=Lax; Max-Age=${
+      preference === "system" ? 0 : 31536000
+    }`
+  } catch {
+    // Storage is blocked; only the blank page before scripts run is affected.
+  }
   document.documentElement.dataset.theme = theme
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
   if (!meta) {
@@ -82,5 +91,14 @@ export function useThemePreference(): ThemePreference {
 }
 
 export function useResolvedTheme(): ResolvedTheme {
-  return useSyncExternalStore(subscribe, getResolved, () => "light")
+  return useSyncExternalStore(subscribe, getResolvedTheme, () => "light")
+}
+
+/**
+ * Next sends an empty document for error pages and pages that call notFound(),
+ * and React then builds <html> without the inline script having run. A layout
+ * effect applies the theme in that same commit, before the browser paints it.
+ */
+export function useThemeOnMount() {
+  useLayoutEffect(apply, [])
 }

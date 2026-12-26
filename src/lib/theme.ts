@@ -1,4 +1,6 @@
 export const THEME_STORAGE_KEY = "drawspace:theme"
+/** Copy of an explicit choice, so the server can send a matching color-scheme. */
+export const THEME_COOKIE = "drawspace_theme"
 
 export type ThemePreference = "system" | "light" | "dark"
 export type ResolvedTheme = "light" | "dark"

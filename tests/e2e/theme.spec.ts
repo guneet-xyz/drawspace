@@ -1,10 +1,13 @@
+import { spawn } from "node:child_process"
 import { readFile } from "node:fs/promises"
+import { createServer } from "node:net"
 import { expect, test, type Page } from "@playwright/test"
 
 const origin = process.env.E2E_BASE_URL || "http://localhost:3000"
 const headers = { Origin: origin }
 const THEME_KEY = "drawspace:theme"
 const DARK_BACKGROUND = "rgb(31, 28, 38)"
+const BAD_SHARE_LINK = `/share/${"a".repeat(43)}`
 
 const html = (page: Page) => page.locator("html")
 const themeButton = (page: Page) =>
@@ -14,6 +17,97 @@ async function chooseTheme(page: Page, name: "System" | "Light" | "Dark") {
   await themeButton(page).click()
   await page.getByRole("menuitemradio", { name }).click()
   await expect(page.getByRole("menu")).toHaveCount(0)
+}
+
+/** Records whether each frame is light or dark, including a still-empty page. */
+async function recordFrames(page: Page) {
+  await page.addInitScript(() => {
+    const frames: string[] = []
+    Object.assign(window, { frames })
+    const isLight = (color: string) =>
+      Number(/\d+(\.\d+)?/.exec(color)?.[0]) > 127
+    const sample = () => {
+      const root = document.documentElement
+      if (root) {
+        const background =
+          document.body && getComputedStyle(document.body).backgroundColor
+        // Until there is a background the browser's own page colour shows. It is
+        // the opposite of the default text colour.
+        const light =
+          background && background !== "rgba(0, 0, 0, 0)"
+            ? isLight(background)
+            : !isLight(getComputedStyle(root).color)
+        frames.push(light ? "light" : "dark")
+      }
+      requestAnimationFrame(sample)
+    }
+    requestAnimationFrame(sample)
+  })
+  return () =>
+    page.evaluate(() => [
+      ...new Set((window as unknown as { frames: string[] }).frames),
+    ])
+}
+
+/** A second copy of the built app whose database is unreachable. */
+async function startBrokenServer() {
+  const probe = createServer()
+  const port = await new Promise<number>((resolve) =>
+    probe.listen(0, () => resolve((probe.address() as { port: number }).port)),
+  )
+  await new Promise((resolve) => probe.close(resolve))
+  const url = `http://localhost:${port}`
+  const server = spawn(
+    process.execPath,
+    ["node_modules/next/dist/bin/next", "start", "-p", String(port)],
+    {
+      env: {
+        ...process.env,
+        APP_URL: url,
+        DATABASE_URL: "postgres://nobody:nothing@127.0.0.1:1/none",
+      },
+      stdio: "ignore",
+    },
+  )
+  await expect
+    .poll(
+      () =>
+        fetch(`${url}/login`).then(
+          (response) => response.ok,
+          () => false,
+        ),
+      { timeout: 30000 },
+    )
+    .toBe(true)
+  return {
+    url,
+    stop: () =>
+      new Promise<void>((resolve) => {
+        server.once("exit", () => resolve())
+        server.kill()
+      }),
+  }
+}
+
+/** Changes only Excalidraw's own copy of the theme, behind the app's back. */
+function forceCanvasTheme(page: Page, theme: "light" | "dark") {
+  return page.evaluate((theme) => {
+    type Fiber = {
+      return: Fiber | null
+      stateNode: {
+        actionManager?: unknown
+        setState(state: { theme: string }): void
+      } | null
+    }
+    const element = document.querySelector(".canvas-shell .excalidraw")!
+    const key = Object.keys(element).find((name) =>
+      name.startsWith("__reactFiber$"),
+    )!
+    let fiber = (element as unknown as Record<string, Fiber | null>)[key]
+    while (fiber && !fiber.stateNode?.actionManager) fiber = fiber.return
+    if (!fiber) throw new Error("Excalidraw's component was not found")
+    fiber.stateNode!.setState({ theme })
+  }, theme)
 }
 
 /** The top-left pixel is always canvas background, never drawing. */
@@ -176,6 +270,50 @@ test("the chosen theme is there from the first paint without hydration errors", 
   )
 })
 
+test("error pages and unavailable shared links use the chosen theme without a flash", async ({
+  page,
+}) => {
+  const broken = await startBrokenServer()
+  try {
+    const frames = await recordFrames(page)
+    let delay = 0
+    await page.route("**/_next/static/**/*.js*", async (route) => {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+      await route.continue()
+    })
+    for (const [device, choice, expected] of [
+      ["light", "Dark", "dark"],
+      ["dark", "Light", "light"],
+      ["dark", "System", "dark"],
+    ] as const) {
+      await page.emulateMedia({ colorScheme: device })
+      for (const [site, heading] of [
+        [origin, "This space is a little empty"],
+        [broken.url, "We couldn’t load this space"],
+      ]) {
+        delay = 0
+        await page.goto(`${site}/login`)
+        await chooseTheme(page, choice)
+        for (delay of [0, 400]) {
+          const label = `${heading}, ${choice} on a ${device} device, ${delay} ms`
+          await page.goto(site + BAD_SHARE_LINK)
+          await expect(
+            page.getByRole("heading", { name: heading }),
+          ).toBeVisible()
+          await expect(html(page), label).toHaveAttribute(
+            "data-theme",
+            expected,
+          )
+          await expect(page.locator('meta[name="theme-color"]')).toHaveCount(1)
+          expect(await frames(), label).toEqual([expected])
+        }
+      }
+    }
+  } finally {
+    await broken.stop()
+  }
+})
+
 test("the canvas, its own menu and its shortcut share the app's theme", async ({
   page,
 }) => {
@@ -205,9 +343,74 @@ test("the canvas, its own menu and its shortcut share the app's theme", async ({
   ).toHaveAttribute("aria-checked", "true")
 })
 
+test("the theme shortcut keeps the page and canvas together wherever the focus is", async ({
+  page,
+}) => {
+  await page.goto("/guest")
+  const editor = page.locator(".canvas-shell .excalidraw").first()
+  const canvas = page.locator("canvas.interactive")
+  await expect(canvas).toBeVisible({ timeout: 60000 })
+  let dark = false
+  const expectTheme = async (where: string) => {
+    await expect(html(page), where).toHaveAttribute(
+      "data-theme",
+      dark ? "dark" : "light",
+    )
+    await expect(editor, where).toHaveClass(
+      dark ? /theme--dark/ : /^(?!.*theme--dark)/,
+    )
+  }
+  const press = async (where: string) => {
+    for (let times = 0; times < 2; times += 1) {
+      await page.keyboard.press("Alt+Shift+KeyD")
+      dark = !dark
+      await expectTheme(where)
+    }
+  }
+
+  const tool = page.getByTestId("toolbar-rectangle")
+  await tool.locator("..").click()
+  await press("toolbar tool, clicked")
+  await tool.focus()
+  await press("toolbar tool, focused")
+
+  const stroke = page.getByTestId("strokeWidth-bold")
+  await stroke.locator("..").click()
+  await press("stroke width, clicked")
+  await stroke.focus()
+  await press("stroke width, focused")
+
+  const opacity = page.locator('.canvas-shell input[type="range"]')
+  await opacity.click()
+  await press("opacity, clicked")
+  await opacity.focus()
+  await press("opacity, focused")
+
+  await page.getByTestId("main-menu-trigger").click()
+  const darkMode = page.getByRole("radio", { name: "Dark mode" })
+  await darkMode.locator("..").click()
+  dark = true
+  await expectTheme("canvas menu choice")
+  await press("canvas menu, clicked")
+  await darkMode.focus()
+  await press("canvas menu, focused")
+  await page.getByTestId("main-menu-trigger").click()
+
+  // Typing is left alone.
+  await page.getByTestId("toolbar-text").locator("..").click()
+  await canvas.click({ position: { x: 600, y: 300 } })
+  const text = page.locator("textarea.excalidraw-wysiwyg")
+  await text.pressSequentially("Dd")
+  await page.keyboard.press("Alt+Shift+KeyD")
+  await text.pressSequentially("dD")
+  await expect(text).toHaveValue(/^Dd.*dD$/)
+  await expectTheme("typing on the canvas")
+})
+
 test("switching theme never saves or changes a drawing, and previews and exports stay light", async ({
   page,
   browser,
+  browserName,
 }) => {
   const id = await createDrawing(page, "Theme safe sketch")
   const stored = async () =>
@@ -242,6 +445,38 @@ test("switching theme never saves or changes a drawing, and previews and exports
   await expect(editor).not.toHaveClass(/theme--dark/)
   await page.emulateMedia({ colorScheme: "dark" })
   await chooseTheme(page, "System")
+  await expect(editor).toHaveClass(/theme--dark/)
+  await page.getByTestId("main-menu-trigger").click()
+  await page.getByRole("radio", { name: "Light mode" }).locator("..").click()
+  await expect(editor).not.toHaveClass(/theme--dark/)
+  await page.keyboard.press("Alt+Shift+KeyD")
+  await expect(editor).toHaveClass(/theme--dark/)
+  await page.getByTestId("main-menu-trigger").click()
+  await page.getByTestId("toolbar-rectangle").locator("..").click()
+  await page.keyboard.press("Alt+Shift+KeyD")
+  await expect(html(page)).toHaveAttribute("data-theme", "light")
+  await expect(editor).not.toHaveClass(/theme--dark/)
+  // If the canvas ever holds another theme, it returns to the page's.
+  await editor.evaluate((element) => {
+    Object.assign(window, { canvasThemes: [] })
+    new MutationObserver(() =>
+      (window as unknown as { canvasThemes: boolean[] }).canvasThemes.push(
+        element.classList.contains("theme--dark"),
+      ),
+    ).observe(element, { attributeFilter: ["class"] })
+  })
+  await forceCanvasTheme(page, "dark")
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () =>
+          (window as unknown as { canvasThemes: boolean[] }).canvasThemes
+            .length,
+      ),
+    )
+    .toBeGreaterThan(0)
+  await expect(editor).not.toHaveClass(/theme--dark/)
+  await chooseTheme(page, "Dark")
   await expect(editor).toHaveClass(/theme--dark/)
   // Longer than the autosave and local recovery delays.
   await page.waitForTimeout(3000)
@@ -281,13 +516,18 @@ test("switching theme never saves or changes a drawing, and previews and exports
   ).toEqual([255, 255, 255, 255])
 
   // Excalidraw's dark export option is off until someone picks it, and picking
-  // it leaves the workspace preview light.
+  // it leaves the workspace preview light. Excalidraw doesn't offer it in WebKit.
   await page.getByTestId("main-menu-trigger").click()
   await page.getByTestId("image-export-button").click()
   const darkExport = page.locator('input[name="exportDarkModeSwitch"]')
-  await expect(darkExport).not.toBeChecked()
-  await darkExport.locator("..").click()
-  await expect(darkExport).toBeChecked()
+  if (browserName === "webkit") {
+    await expect(page.locator(".ImageExportModal")).toBeVisible()
+    await expect(darkExport).toHaveCount(0)
+  } else {
+    await expect(darkExport).not.toBeChecked()
+    await darkExport.locator("..").click()
+    await expect(darkExport).toBeChecked()
+  }
   await page.keyboard.press("Escape")
   await page.getByLabel("Drawing title").fill("Renamed in the dark")
   await expect

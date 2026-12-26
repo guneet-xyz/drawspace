@@ -2,9 +2,10 @@
 
 import { Toaster } from "sonner"
 
-import { useResolvedTheme } from "@/lib/use-theme"
+import { useResolvedTheme, useThemeOnMount } from "@/lib/use-theme"
 
 export function ThemedToaster() {
+  useThemeOnMount()
   return (
     <Toaster
       theme={useResolvedTheme()}

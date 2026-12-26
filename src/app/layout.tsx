@@ -1,7 +1,12 @@
-import type { Metadata } from "next"
+import type { Metadata, Viewport } from "next"
+import { cookies } from "next/headers"
 
 import { ThemedToaster } from "@/components/themed-toaster"
-import { THEME_INIT_SCRIPT } from "@/lib/theme"
+import {
+  parseThemePreference,
+  THEME_COOKIE,
+  THEME_INIT_SCRIPT,
+} from "@/lib/theme"
 
 import "./globals.css"
 
@@ -25,6 +30,13 @@ export const metadata: Metadata = {
     ],
   },
   manifest: "/site.webmanifest",
+}
+
+// Next sends error and notFound() pages as an empty document that stays blank
+// until scripts run. This tag is included, so the blank page has the right tone.
+export async function generateViewport(): Promise<Viewport> {
+  const theme = parseThemePreference((await cookies()).get(THEME_COOKIE)?.value)
+  return { colorScheme: theme === "system" ? "light dark" : theme }
 }
 
 export default function RootLayout({

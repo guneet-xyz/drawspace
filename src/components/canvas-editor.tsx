@@ -56,6 +56,7 @@ import {
 } from "@/lib/canvas-sync"
 import type { Scene } from "@/lib/types"
 import {
+  getResolvedTheme,
   setThemePreference,
   useResolvedTheme,
   useThemePreference,
@@ -115,6 +116,22 @@ function downloadBlob(blob: Blob, name: string) {
   a.download = name
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+// Replaces Excalidraw's own action, which would change only the canvas. This
+// covers its keyboard shortcut wherever Excalidraw accepts it.
+const toggleThemeAction: Parameters<
+  ExcalidrawImperativeAPI["registerAction"]
+>[0] = {
+  name: "toggleTheme",
+  label: "buttons.darkMode",
+  viewMode: true,
+  trackEvent: false,
+  keyTest: (event) => event.altKey && event.shiftKey && event.code === "KeyD",
+  perform: () => {
+    setThemePreference(getResolvedTheme() === "dark" ? "light" : "dark")
+    return false
+  },
 }
 
 export default function CanvasEditor(props: EditorProps) {
@@ -452,6 +469,10 @@ export default function CanvasEditor(props: EditorProps) {
     appState: AppState,
     files: BinaryFiles,
   ) {
+    // If Excalidraw's own copy of the theme ever differs, the page wins.
+    const pageTheme = getResolvedTheme()
+    if (appState.theme !== pageTheme)
+      canvas.current?.updateScene({ appState: { theme: pageTheme } })
     if (readOnly || mode === "shared") return
     const fingerprint = computeSceneFingerprint({
       elements,
@@ -541,20 +562,6 @@ export default function CanvasEditor(props: EditorProps) {
       return
     router.push(mode === "saved" ? `/app?w=${workspaceId}` : "/")
     router.refresh()
-  }
-
-  // Excalidraw's own shortcut would change only its internal theme, so handle it
-  // here first. Like Excalidraw, ignore it while typing.
-  function themeShortcut(event: React.KeyboardEvent) {
-    if (!event.altKey || !event.shiftKey || event.code !== "KeyD") return
-    if (
-      event.target instanceof Element &&
-      event.target.closest("input, textarea, [contenteditable]")
-    )
-      return
-    event.preventDefault()
-    event.stopPropagation()
-    setThemePreference(theme === "dark" ? "light" : "dark")
   }
 
   return (
@@ -699,10 +706,12 @@ export default function CanvasEditor(props: EditorProps) {
           )}
         </div>
       </header>
-      <div className="canvas-shell relative" onKeyDownCapture={themeShortcut}>
+      <div className="canvas-shell relative">
         <Excalidraw
           excalidrawAPI={(api) => {
             canvas.current = api
+            // Excalidraw adds its own actions after this callback returns.
+            queueMicrotask(() => api.registerAction(toggleThemeAction))
           }}
           initialData={initialData}
           onChange={changed}
