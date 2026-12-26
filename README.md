@@ -136,15 +136,17 @@ docker compose -f compose.yaml -f compose.release.yaml pull
 docker compose -f compose.yaml -f compose.release.yaml up -d
 ```
 
-Use the same `.env` configuration as the local-build deployment. The override removes `build`, keeps the PostgreSQL volume and health checks, and defaults to the version committed in `compose.release.yaml`. Back up the database before upgrading. Override the image with `DRAWSPACE_IMAGE=cr.guneet.dev/drawspace/drawspace:v0.4.0` to select a particular release, preferably pinned by digest (`:v0.4.0@sha256:…`). Moving tags such as `latest` and `v0.4` are convenient for trying Drawspace, but production deployments should pin an exact version.
+Use the same `.env` configuration as the local-build deployment. The override removes `build`, keeps the PostgreSQL volume and health checks, and defaults to the version committed in `compose.release.yaml`. Back up the database before upgrading. Override the image with `DRAWSPACE_IMAGE=cr.guneet.dev/drawspace/drawspace:vX.Y.Z` to select a particular release, preferably pinned by digest (`:vX.Y.Z@sha256:…`). Moving tags such as `latest` and `vX.Y` are convenient for trying Drawspace, but production deployments should pin an exact version.
 
 Published tags (version tags always use the `v` prefix of the Git tag):
 
-- `vX.Y.Z` (for example `v0.4.0`): exact release version.
+- `vX.Y.Z`: exact release version.
 - `vX.Y`: latest patch in that minor line, and, from `1.0.0`, `vX`: latest release in that major line. These move only when the release is the latest stable GitHub release.
 - `latest`: latest stable GitHub release.
 
-Every tag points to a multi-architecture index whose `linux/amd64` and `linux/arm64` images carry SBOM and provenance attestations (inspect them with `docker buildx imagetools inspect cr.guneet.dev/drawspace/drawspace:vX.Y.Z --format '{{json .Provenance}}'`, or `.SBOM`). The source commit is recorded in the image's `org.opencontainers.image.revision` label and provenance. Releases up to `v0.4.0` were published without attestations and also as unprefixed (`0.4.0`, `0.4`), per-platform (`0.4.0-amd64`), and `sha-<commit>` tags; those tags remain in the registry, but later releases publish only the tags above.
+Only the latest 2 versions (`vX.Y.Z`) stay available on `cr.guneet.dev`. A `vX.Y` or `vX` tag is removed together with the version it points to. If you pin a version, or use the default from an older checkout, upgrade before it is removed, or check out its Git tag and [build it locally](#run-with-docker-compose).
+
+Every tag points to a multi-architecture index whose `linux/amd64` and `linux/arm64` images carry SBOM and provenance attestations (inspect them with `docker buildx imagetools inspect cr.guneet.dev/drawspace/drawspace:vX.Y.Z --format '{{json .Provenance}}'`, or `.SBOM`). The source commit is recorded in the image's `org.opencontainers.image.revision` label and provenance.
 
 ## CI/CD and automatic releases
 
