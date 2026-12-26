@@ -133,7 +133,7 @@ export default async function Home() {
           Built with open-source Excalidraw ↗
         </a>
         {/* The header has no room for this on a phone. */}
-        <ThemeMenu showLabel className="-ml-3 sm:hidden" />
+        <ThemeMenu showLabel className="-ml-3 text-foreground/75 sm:hidden" />
       </footer>
     </div>
   )
