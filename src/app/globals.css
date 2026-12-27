@@ -10,6 +10,8 @@
   --popover: #ffffff;
   --popover-foreground: #252536;
   --primary: #6960d7;
+  /* Violet text on tinted surfaces, and main buttons on hover */
+  --primary-strong: #5d55bb;
   --primary-foreground: #ffffff;
   --secondary: #f1effc;
   --secondary-foreground: #5d55bb;
@@ -17,7 +19,7 @@
   --muted-foreground: #6b6b7a;
   --accent: #f1effa;
   --accent-foreground: #5149ae;
-  --destructive: #dc4444;
+  --destructive: #c83434;
   --destructive-foreground: #ffffff;
   --border: #eaeaf0;
   --input: #e2e2ea;
@@ -43,7 +45,7 @@
   --pill: #f1eef9;
   --pill-border: #e7e2f3;
   --avatar: #e8e4f3;
-  --avatar-foreground: #776797;
+  --avatar-foreground: #6e5e8e;
   --glow: #e8e1fb;
   --grid-dot: #dad8ea;
   --selection: #e4dffc;
@@ -53,7 +55,7 @@
   /* Sticky note and warnings */
   --note: #fff6cd;
   --note-border: #eadca8;
-  --note-foreground: #927846;
+  --note-foreground: #846b3b;
   --danger: oklch(97.1% 0.013 17.38);
   --danger-border-soft: oklch(93.6% 0.032 17.717);
   --danger-border: oklch(88.5% 0.062 18.334);
@@ -93,6 +95,7 @@
   --popover: #2a2633;
   --popover-foreground: #edeaf2;
   --primary: #b0a6f5;
+  --primary-strong: #b0a6f5;
   --primary-foreground: #1d1833;
   --secondary: #332e47;
   --secondary-foreground: #cbc3fb;
@@ -173,6 +176,7 @@
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
+  --color-primary-strong: var(--primary-strong);
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);

@@ -8,7 +8,7 @@ export default function NotFound() {
   return (
     <main className="flex min-h-dvh flex-col items-center justify-center bg-wash px-6 text-center">
       <Logo />
-      <span className="mt-14 text-6xl font-semibold text-primary/30 dark:text-primary/60">
+      <span className="mt-14 text-6xl font-semibold text-primary/76 dark:text-primary/60">
         404
       </span>
       <h1 className="mt-5 text-2xl font-semibold tracking-tight">

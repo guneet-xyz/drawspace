@@ -54,7 +54,7 @@ export function AuthForm({
       <aside className="relative hidden flex-col justify-between overflow-hidden bg-tint p-12 lg:flex">
         <Logo />
         <div>
-          <span className="text-sm font-medium text-primary">
+          <span className="text-sm font-medium text-primary-strong">
             A blank canvas. A fresh perspective.
           </span>
           <h2 className="mt-4 max-w-md text-4xl leading-tight font-semibold tracking-tight">
