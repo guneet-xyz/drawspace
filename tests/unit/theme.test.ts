@@ -65,46 +65,70 @@ describe("inline theme script", () => {
   })
 })
 
-describe("dark palette", () => {
-  const css = readFileSync(
-    new URL("../../src/app/globals.css", import.meta.url),
-    "utf8",
+const css = readFileSync(
+  new URL("../../src/app/globals.css", import.meta.url),
+  "utf8",
+)
+
+function readTokens(block: RegExp): Record<string, string> {
+  return Object.fromEntries(
+    [...css.match(block)![1].matchAll(/--([\w-]+): (#[0-9a-f]{6});/g)].map(
+      (match) => [match[1], match[2]],
+    ),
   )
-  const block = css.match(/^\[data-theme="dark"\] \{\n([\s\S]*?)^\}/m)![1]
-  const tokens = Object.fromEntries(
-    [...block.matchAll(/--([\w-]+): (#[0-9a-f]{6});/g)].map((match) => [
-      match[1],
-      match[2],
-    ]),
-  )
-  const luminance = (hex: string) => {
-    const [r, g, b] = [1, 3, 5].map((start) => {
-      const channel = parseInt(hex.slice(start, start + 2), 16) / 255
-      return channel <= 0.04045
-        ? channel / 12.92
-        : ((channel + 0.055) / 1.055) ** 2.4
-    })
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b
-  }
-  const contrast = (a: string, b: string) => {
+}
+
+function luminance(hex: string) {
+  const [r, g, b] = [1, 3, 5].map((start) => {
+    const channel = parseInt(hex.slice(start, start + 2), 16) / 255
+    return channel <= 0.04045
+      ? channel / 12.92
+      : ((channel + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+function contrastOf(tokens: Record<string, string>) {
+  return (a: string, b: string) => {
     const [low, high] = [luminance(tokens[a]), luminance(tokens[b])].sort(
       (x, y) => x - y,
     )
     return (high + 0.05) / (low + 0.05)
   }
-  const surfaces = [
-    "background",
-    "card",
-    "popover",
-    "app",
-    "sidebar",
-    "paper",
-    "wash",
-    "well",
-    "muted",
-    "accent",
-    "tint",
-  ]
+}
+
+const surfaces = [
+  "background",
+  "card",
+  "popover",
+  "app",
+  "sidebar",
+  "paper",
+  "wash",
+  "well",
+  "muted",
+  "accent",
+  "tint",
+]
+
+describe("light palette", () => {
+  const contrast = contrastOf(readTokens(/^:root \{\n([\s\S]*?)^\}/m))
+
+  it("meets WCAG AA for grey text", () => {
+    for (const [text, surface] of [
+      ...[...surfaces, "secondary"].map((name) => ["muted-foreground", name]),
+      ["tint-foreground", "tint-soft"],
+    ])
+      expect(
+        contrast(text, surface),
+        `${text} on ${surface}`,
+      ).toBeGreaterThanOrEqual(4.5)
+  })
+})
+
+describe("dark palette", () => {
+  const tokens = readTokens(/^\[data-theme="dark"\] \{\n([\s\S]*?)^\}/m)
+  const contrast = contrastOf(tokens)
 
   it("meets WCAG AA for text", () => {
     for (const text of ["foreground", "muted-foreground", "primary"])
