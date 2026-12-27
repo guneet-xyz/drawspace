@@ -131,7 +131,7 @@ const surfaces = [
 ]
 
 describe("light palette", () => {
-  const tokens = {
+  const tokens: Record<string, string> = {
     ...readTokens(/^:root \{\n([\s\S]*?)^\}/m),
     danger: "#fef2f2", // oklch(97.1% 0.013 17.38)
   }
