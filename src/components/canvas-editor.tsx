@@ -5,6 +5,7 @@ import {
   exportToBlob,
   exportToSvg,
   getSceneVersion,
+  MainMenu,
   restore,
   serializeAsJSON,
 } from "@excalidraw/excalidraw"
@@ -35,6 +36,7 @@ import { toast } from "sonner"
 
 import { Logo } from "@/components/logo"
 import { ShareDialog } from "@/components/share-dialog"
+import { ThemeMenu } from "@/components/theme-menu"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -53,6 +55,13 @@ import {
   RECOVERY_DEBOUNCE_MS,
 } from "@/lib/canvas-sync"
 import type { Scene } from "@/lib/types"
+import {
+  getResolvedTheme,
+  setThemePreference,
+  useResolvedTheme,
+  useThemePreference,
+} from "@/lib/use-theme"
+import { cn } from "@/lib/utils"
 import { sceneSchema } from "@/lib/validation"
 
 import "@excalidraw/excalidraw/index.css"
@@ -109,6 +118,22 @@ function downloadBlob(blob: Blob, name: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 
+// Replaces Excalidraw's own action, which would change only the canvas. This
+// covers its keyboard shortcut wherever Excalidraw accepts it.
+const toggleThemeAction: Parameters<
+  ExcalidrawImperativeAPI["registerAction"]
+>[0] = {
+  name: "toggleTheme",
+  label: "buttons.darkMode",
+  viewMode: true,
+  trackEvent: false,
+  keyTest: (event) => event.altKey && event.shiftKey && event.code === "KeyD",
+  perform: () => {
+    setThemePreference(getResolvedTheme() === "dark" ? "light" : "dark")
+    return false
+  },
+}
+
 export default function CanvasEditor(props: EditorProps) {
   const {
     mode,
@@ -118,6 +143,8 @@ export default function CanvasEditor(props: EditorProps) {
     readOnly = false,
   } = props
   const router = useRouter()
+  const theme = useResolvedTheme()
+  const themePreference = useThemePreference()
   const key =
     mode === "guest" ? "drawspace:guest" : `drawspace:recovery:${drawingId}`
   const [initial] = useState(() => {
@@ -303,7 +330,13 @@ export default function CanvasEditor(props: EditorProps) {
           try {
             const blob = await exportToBlob({
               elements: editor.getSceneElements(),
-              appState: { ...editor.getAppState(), exportBackground: true },
+              appState: {
+                ...editor.getAppState(),
+                exportBackground: true,
+                // Everyone in the workspace sees this preview, so keep it light
+                // even after someone used Excalidraw's dark export option.
+                exportWithDarkMode: false,
+              },
               files: editor.getFiles(),
               maxWidthOrHeight: 480,
             })
@@ -436,6 +469,10 @@ export default function CanvasEditor(props: EditorProps) {
     appState: AppState,
     files: BinaryFiles,
   ) {
+    // If Excalidraw's own copy of the theme ever differs, the page wins.
+    const pageTheme = getResolvedTheme()
+    if (appState.theme !== pageTheme)
+      canvas.current?.updateScene({ appState: { theme: pageTheme } })
     if (readOnly || mode === "shared") return
     const fingerprint = computeSceneFingerprint({
       elements,
@@ -528,7 +565,7 @@ export default function CanvasEditor(props: EditorProps) {
   }
 
   return (
-    <div className="h-dvh overflow-hidden bg-white">
+    <div className="h-dvh overflow-hidden bg-background">
       <header className="flex h-[65px] items-center justify-between gap-2 border-b px-3 sm:px-5">
         <div className="flex min-w-0 items-center gap-2 sm:gap-4">
           <Button
@@ -604,6 +641,13 @@ export default function CanvasEditor(props: EditorProps) {
                     : "Not saved"}
             </span>
           )}
+          {/* On a phone the shared header is full; the canvas menu has it too. */}
+          <ThemeMenu
+            className={cn(
+              "size-8 text-muted-foreground",
+              mode === "shared" && "hidden sm:inline-flex",
+            )}
+          />
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <Button
@@ -666,6 +710,8 @@ export default function CanvasEditor(props: EditorProps) {
         <Excalidraw
           excalidrawAPI={(api) => {
             canvas.current = api
+            // Excalidraw adds its own actions after this callback returns.
+            queueMicrotask(() => api.registerAction(toggleThemeAction))
           }}
           initialData={initialData}
           onChange={changed}
@@ -673,10 +719,34 @@ export default function CanvasEditor(props: EditorProps) {
           name={title}
           aiEnabled={false}
           validateEmbeddable={false}
-          UIOptions={{ canvasActions: { saveToActiveFile: false } }}
-        />
+          theme={theme}
+          UIOptions={{
+            canvasActions: { saveToActiveFile: false, toggleTheme: true },
+          }}
+        >
+          {/* Excalidraw's default menu, with its theme item bound to ours. */}
+          <MainMenu>
+            <MainMenu.DefaultItems.LoadScene />
+            <MainMenu.DefaultItems.Export />
+            <MainMenu.DefaultItems.SaveAsImage />
+            <MainMenu.DefaultItems.SearchMenu />
+            <MainMenu.DefaultItems.Help />
+            <MainMenu.DefaultItems.ClearCanvas />
+            <MainMenu.Separator />
+            <MainMenu.Group title="Excalidraw links">
+              <MainMenu.DefaultItems.Socials />
+            </MainMenu.Group>
+            <MainMenu.Separator />
+            <MainMenu.DefaultItems.ToggleTheme
+              allowSystemTheme
+              theme={themePreference}
+              onSelect={setThemePreference}
+            />
+            <MainMenu.DefaultItems.ChangeCanvasBackground />
+          </MainMenu>
+        </Excalidraw>
         {guestNotice && (
-          <div className="absolute bottom-5 left-1/2 z-10 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 items-center gap-3 rounded-xl border bg-white/95 p-3 shadow-lg backdrop-blur">
+          <div className="absolute bottom-5 left-1/2 z-10 flex w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 items-center gap-3 rounded-xl border bg-card/95 p-3 shadow-lg backdrop-blur">
             <HardDrive className="size-5 shrink-0 text-primary" />
             <div className="flex-1">
               <p className="text-xs font-medium">
@@ -699,7 +769,7 @@ export default function CanvasEditor(props: EditorProps) {
         {(status === "error" || status === "conflict") && (
           <div
             role="alert"
-            className="absolute bottom-5 left-1/2 z-20 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 rounded-xl border border-red-200 bg-white p-4 shadow-lg"
+            className="absolute bottom-5 left-1/2 z-20 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 rounded-xl border border-danger-border bg-card p-4 shadow-lg"
           >
             <div className="flex items-start gap-3">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
@@ -746,7 +816,7 @@ export default function CanvasEditor(props: EditorProps) {
           </div>
         )}
         {staleRecovery && (
-          <div className="absolute bottom-5 left-1/2 z-20 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 rounded-xl border bg-white p-4 shadow-lg">
+          <div className="absolute bottom-5 left-1/2 z-20 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 rounded-xl border bg-card p-4 shadow-lg">
             <p className="text-xs font-medium">
               An older unsaved local copy is available
             </p>

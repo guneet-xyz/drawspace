@@ -14,9 +14,16 @@ A self-hosted home for sketches, diagrams, and shared ideas. Built with **Next.j
 - Debounced autosave, canvas thumbnails, browser recovery, retry states, and optimistic concurrency checks. Stale tabs cannot silently overwrite a newer save.
 - Guest mode: one browser-local drawing, no account required. Copy it into a workspace after signing in.
 - Read-only public share links with 7-day, 30-day, or no expiry; immediate server-side revocation.
+- Light and dark themes on every page, following your device by default.
 - Responsive navigation, empty states, starter templates, accessible dialogs, and a calm violet/paper UI.
 - Docker Compose deployment with a persistent PostgreSQL volume, health checks, a non-root application container, and automatic transactional migrations.
 - Excalidraw font assets served locally, not fetched from a CDN.
+
+## Light and dark themes
+
+Drawspace follows your device's light or dark setting. To choose for yourself, use the sun or moon button at the top of the page and pick **System**, **Light**, or **Dark**. On a phone, the button is at the bottom of the home page, and shared drawings have **Theme** in the canvas **☰** menu instead. The canvas menu and its **Shift+Alt+D** shortcut change the same setting.
+
+The choice is remembered in your browser, not in your account, so it also works signed out and in guest mode. It only changes what you see: drawings aren't modified or saved, and other people keep their own theme. Dashboard previews always stay light, and exported images are light by default. For a dark image, use **Export image…** in the canvas menu and turn on **Dark mode**. While that is on, the **Export** button at the top also gives dark images, until you reload the page. Safari doesn't offer the **Dark mode** switch.
 
 ## Run with Docker Compose
 

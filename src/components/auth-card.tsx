@@ -1,6 +1,7 @@
 import Link from "next/link"
 
 import { Logo } from "@/components/logo"
+import { ThemeMenu } from "@/components/theme-menu"
 
 export function AuthCard({
   title,
@@ -13,7 +14,10 @@ export function AuthCard({
 }) {
   return (
     <main className="flex min-h-dvh flex-col px-6 py-8">
-      <Logo />
+      <div className="flex items-center justify-between">
+        <Logo />
+        <ThemeMenu className="-my-0.5 text-muted-foreground" />
+      </div>
       <div className="m-auto w-full max-w-sm py-14">
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {description && (

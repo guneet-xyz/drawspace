@@ -1,5 +1,12 @@
 import type { Metadata, Viewport } from "next"
-import { Toaster } from "sonner"
+import { cookies } from "next/headers"
+
+import { ThemedToaster } from "@/components/themed-toaster"
+import {
+  parseThemePreference,
+  THEME_COOKIE,
+  THEME_INIT_SCRIPT,
+} from "@/lib/theme"
 
 import "./globals.css"
 
@@ -25,18 +32,25 @@ export const metadata: Metadata = {
   manifest: "/site.webmanifest",
 }
 
-export const viewport: Viewport = {
-  themeColor: "#6960d7",
+// Next sends error and notFound() pages as an empty document that stays blank
+// until scripts run. This tag is included, so the blank page has the right tone.
+export async function generateViewport(): Promise<Viewport> {
+  const theme = parseThemePreference((await cookies()).get(THEME_COOKIE)?.value)
+  return { colorScheme: theme === "system" ? "light dark" : theme }
 }
 
 export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en">
+    // The inline script sets data-theme before React hydrates.
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body>
         {children}
-        <Toaster richColors position="bottom-right" closeButton />
+        <ThemedToaster />
       </body>
     </html>
   )

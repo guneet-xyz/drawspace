@@ -91,7 +91,7 @@ export function MembersPanel({
       <p className="mt-2 text-sm text-muted-foreground">
         Manage {workspace.name}, its members, and who can do what.
       </p>
-      <section className="mt-8 rounded-2xl border bg-white p-6">
+      <section className="mt-8 rounded-2xl border bg-card p-6">
         <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold">
           <Users className="size-4 text-primary" />
           Workspace members
@@ -199,7 +199,7 @@ export function MembersPanel({
           ))}
         </div>
       </section>
-      <section className="mt-6 rounded-2xl border bg-white p-6">
+      <section className="mt-6 rounded-2xl border bg-card p-6">
         <h2 className="mb-5 flex items-center gap-2 text-sm font-semibold">
           <LockKeyhole className="size-4 text-primary" />A role for everyone
         </h2>
@@ -232,7 +232,7 @@ export function MembersPanel({
         </div>
       </section>
       {canManage(workspace.role) && (
-        <section className="mt-6 rounded-2xl border bg-white p-6">
+        <section className="mt-6 rounded-2xl border bg-card p-6">
           <h2 className="mb-4 text-sm font-semibold">Workspace details</h2>
           <form onSubmit={rename}>
             <label
@@ -258,7 +258,7 @@ export function MembersPanel({
         </section>
       )}
       {workspace.role === "owner" && (
-        <section className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-red-100 bg-red-50/30 p-6">
+        <section className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-danger-border-soft bg-danger/30 p-6">
           <div>
             <h2 className="text-sm font-semibold">Delete workspace</h2>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -267,7 +267,7 @@ export function MembersPanel({
           </div>
           <Button
             variant="outline"
-            className="border-red-200 text-destructive hover:bg-red-50 hover:text-destructive"
+            className="border-danger-border text-destructive hover:bg-danger hover:text-destructive"
             onClick={() => setDeleteWorkspace(true)}
           >
             Delete workspace

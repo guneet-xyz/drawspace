@@ -7,6 +7,7 @@ import { useState } from "react"
 
 import { IdeaPreview } from "@/components/idea-preview"
 import { Logo } from "@/components/logo"
+import { ThemeMenu } from "@/components/theme-menu"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { api, json } from "@/lib/api-client"
@@ -50,7 +51,7 @@ export function AuthForm({
   }
   return (
     <div className="grid min-h-dvh lg:grid-cols-2">
-      <aside className="relative hidden flex-col justify-between overflow-hidden bg-[#f3f0fa] p-12 lg:flex">
+      <aside className="relative hidden flex-col justify-between overflow-hidden bg-tint p-12 lg:flex">
         <Logo />
         <div>
           <span className="text-sm font-medium text-primary">
@@ -72,7 +73,10 @@ export function AuthForm({
         </span>
       </aside>
       <main className="flex flex-col px-6 py-8">
-        <Logo className="lg:hidden" />
+        <div className="flex items-center justify-between lg:h-0 lg:items-start">
+          <Logo className="lg:hidden" />
+          <ThemeMenu className="-my-0.5 ml-auto text-muted-foreground" />
+        </div>
         <div className="m-auto w-full max-w-sm py-14">
           <span className="mb-6 flex size-12 items-center justify-center rounded-2xl border bg-muted">
             <PencilLine className="size-6 text-primary" />
@@ -88,7 +92,7 @@ export function AuthForm({
           {discordError && (
             <p
               role="alert"
-              className="mt-6 rounded-lg bg-red-50 p-3 text-sm text-destructive"
+              className="mt-6 rounded-lg bg-danger p-3 text-sm text-destructive"
             >
               {discordError}
             </p>
@@ -183,7 +187,7 @@ export function AuthForm({
               {error && (
                 <p
                   role="alert"
-                  className="rounded-lg bg-red-50 p-3 text-sm text-destructive"
+                  className="rounded-lg bg-danger p-3 text-sm text-destructive"
                 >
                   {error}
                 </p>

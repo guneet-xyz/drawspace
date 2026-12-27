@@ -31,7 +31,7 @@ function Failure({ error }: { error: string }) {
   return (
     <p
       role="alert"
-      className="rounded-lg bg-red-50 p-3 text-sm text-destructive"
+      className="rounded-lg bg-danger p-3 text-sm text-destructive"
     >
       {error}
     </p>

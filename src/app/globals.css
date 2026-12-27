@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
 :root {
   --background: #ffffff;
   --foreground: #252536;
@@ -16,10 +18,151 @@
   --accent: #f1effa;
   --accent-foreground: #5149ae;
   --destructive: #dc4444;
+  --destructive-foreground: #ffffff;
   --border: #eaeaf0;
   --input: #e2e2ea;
   --ring: #8c83ea;
   --radius: 0.625rem;
+
+  /* Page and panel surfaces */
+  --app: #fdfdfd;
+  --sidebar: #fafafa;
+  --paper: #fbfaf8;
+  --wash: #faf9fd;
+  --well: #fcfbfe;
+  --overlay: rgb(0 0 0 / 0.35);
+
+  /* Violet tints */
+  --tint: #f3f0fa;
+  --tint-soft: #f6f4fc;
+  --tint-strong: #eeebfa;
+  --tint-foreground: #8a83a1;
+  --tint-border: #e9e4f4;
+  --tint-border-strong: #ddd7f2;
+  --tint-border-hover: #d4cdeb;
+  --pill: #f1eef9;
+  --pill-border: #e7e2f3;
+  --avatar: #e8e4f3;
+  --avatar-foreground: #776797;
+  --glow: #e8e1fb;
+  --grid-dot: #dad8ea;
+  --selection: #e4dffc;
+  --card-shadow: #766a9a25;
+  --hero-shadow: #776ba940;
+
+  /* Sticky note and warnings */
+  --note: #fff6cd;
+  --note-border: #eadca8;
+  --note-foreground: #927846;
+  --danger: oklch(97.1% 0.013 17.38);
+  --danger-border-soft: oklch(93.6% 0.032 17.717);
+  --danger-border: oklch(88.5% 0.062 18.334);
+
+  /* Illustrations */
+  --sketch-blank-fill: #f5f3ff;
+  --sketch-blank-line: #d8d2fa;
+  --sketch-blank-mark: #b3a9e5;
+  --sketch-yellow-fill: #fff4bd;
+  --sketch-yellow-line: #d8ba58;
+  --sketch-yellow-text: #806d30;
+  --sketch-yellow-mark: #b9a35c;
+  --sketch-lilac-fill: #e3dffc;
+  --sketch-lilac-line: #aaa0df;
+  --sketch-lilac-text: #7060aa;
+  --sketch-lilac-mark: #a090ce;
+  --sketch-violet-fill: #eae5fc;
+  --sketch-violet-line: #9b8ad2;
+  --sketch-violet-text: #6f5b9c;
+  --sketch-green-fill: #e1f0ee;
+  --sketch-green-line: #87b5aa;
+  --sketch-green-text: #557e72;
+  --sketch-amber-fill: #ffefd9;
+  --sketch-amber-line: #d6ab70;
+  --sketch-amber-text: #a47c44;
+  --sketch-arrow: #8b81b8;
+  --sketch-spark: #b6acd2;
+
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  --background: #1f1c26;
+  --foreground: #edeaf2;
+  --card: #24212c;
+  --card-foreground: #edeaf2;
+  --popover: #2a2633;
+  --popover-foreground: #edeaf2;
+  --primary: #b0a6f5;
+  --primary-foreground: #1d1833;
+  --secondary: #332e47;
+  --secondary-foreground: #cbc3fb;
+  --muted: #2b2735;
+  --muted-foreground: #aaa4b8;
+  --accent: #363147;
+  --accent-foreground: #d6cffd;
+  --destructive: #f59a93;
+  --destructive-foreground: #33100f;
+  --border: #3a3546;
+  --input: #7a738f;
+  --ring: #b0a6f5;
+
+  --app: #1a1820;
+  --sidebar: #1e1b25;
+  --paper: #1b191e;
+  --wash: #1c1923;
+  --well: #1f1c26;
+  /* Saved previews stay light, so they sit on a soft sheet of paper. */
+  --thumbnail: #e4dfe9;
+  --overlay: rgb(8 6 12 / 0.65);
+
+  --tint: #262134;
+  --tint-soft: #262134;
+  --tint-strong: #383150;
+  --tint-foreground: #aea6c2;
+  --tint-border: #3b3450;
+  --tint-border-strong: #4c4369;
+  --tint-border-hover: #625887;
+  --pill: #2b253c;
+  --pill-border: #443b5e;
+  --avatar: #3d3654;
+  --avatar-foreground: #cfc5ea;
+  --glow: #4a3f78;
+  --grid-dot: #3b3648;
+  --selection: #51467f;
+  --card-shadow: #00000080;
+  --hero-shadow: #000000b0;
+
+  --note: #433a20;
+  --note-border: #6a5b31;
+  --note-foreground: #ecd89b;
+  --danger: #3a2226;
+  --danger-border-soft: #55313a;
+  --danger-border: #7c444c;
+
+  --sketch-blank-fill: #2c2640;
+  --sketch-blank-line: #5d5388;
+  --sketch-blank-mark: #9d91d6;
+  --sketch-yellow-fill: #443b1f;
+  --sketch-yellow-line: #a48d45;
+  --sketch-yellow-text: #ecd68c;
+  --sketch-yellow-mark: #a8944f;
+  --sketch-lilac-fill: #363056;
+  --sketch-lilac-line: #887dc4;
+  --sketch-lilac-text: #cdc2f6;
+  --sketch-lilac-mark: #8a7dbd;
+  --sketch-violet-fill: #352e50;
+  --sketch-violet-line: #9585d0;
+  --sketch-violet-text: #d0c4f2;
+  --sketch-green-fill: #213834;
+  --sketch-green-line: #6b9d91;
+  --sketch-green-text: #a9d4c8;
+  --sketch-amber-fill: #45341f;
+  --sketch-amber-line: #b88e54;
+  --sketch-amber-text: #ecc68e;
+  --sketch-arrow: #9d93cb;
+  --sketch-spark: #7d729f;
+
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -38,9 +181,35 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-app: var(--app);
+  --color-sidebar: var(--sidebar);
+  --color-paper: var(--paper);
+  --color-wash: var(--wash);
+  --color-well: var(--well);
+  --color-thumbnail: var(--thumbnail);
+  --color-overlay: var(--overlay);
+  --color-tint: var(--tint);
+  --color-tint-soft: var(--tint-soft);
+  --color-tint-strong: var(--tint-strong);
+  --color-tint-foreground: var(--tint-foreground);
+  --color-tint-border: var(--tint-border);
+  --color-tint-border-strong: var(--tint-border-strong);
+  --color-tint-border-hover: var(--tint-border-hover);
+  --color-pill: var(--pill);
+  --color-pill-border: var(--pill-border);
+  --color-avatar: var(--avatar);
+  --color-avatar-foreground: var(--avatar-foreground);
+  --color-glow: var(--glow);
+  --color-note: var(--note);
+  --color-note-border: var(--note-border);
+  --color-note-foreground: var(--note-foreground);
+  --color-danger: var(--danger);
+  --color-danger-border-soft: var(--danger-border-soft);
+  --color-danger-border: var(--danger-border);
   --font-sans: Arial, Helvetica, sans-serif;
 }
 
@@ -56,18 +225,32 @@
     cursor: pointer;
   }
   ::selection {
-    background: #e4dffc;
+    background: var(--selection);
   }
 }
 
 .dot-grid {
-  background-image: radial-gradient(#dad8ea 1px, transparent 1px);
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
   background-size: 20px 20px;
 }
 .canvas-shell .excalidraw {
   --color-primary: #6960d7;
   --color-primary-darker: #5149ae;
   --color-primary-light: #eeebff;
+}
+/* Matches Excalidraw's own panels to our dark surfaces. Its dialogs render
+   outside .canvas-shell. The canvas itself is left to Excalidraw. */
+:root .excalidraw.theme--dark {
+  --color-primary: #b0a6f5;
+  --color-primary-darker: #c0b8f8;
+  --color-primary-darkest: #cec8fa;
+  --color-primary-light: #453d66;
+  --color-surface-primary-container: #453d66;
+  --island-bg-color: #24212c;
+  --input-bg-color: #1f1c26;
+  --popup-secondary-bg-color: #2b2735;
+  --color-surface-high: #3a3546;
+  --color-surface-low: #2b2735;
 }
 .canvas-shell {
   height: calc(100dvh - 65px);
