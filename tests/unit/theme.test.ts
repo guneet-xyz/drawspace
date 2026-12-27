@@ -182,7 +182,8 @@ describe("light palette", () => {
     const [classes] =
       readSource("app/not-found.tsx").match(/"[^"]*text-6xl.*"/)!
     const { token, opacity } = readClass(classes, "text")
-    const text = blend(tokens[token], tokens.wash, opacity)
+    // Browsers draw see-through text up to 1% fainter than its opacity.
+    const text = blend(tokens[token], tokens.wash, opacity - 0.01)
     expect(
       contrastOf({ ...tokens, text })("text", "wash"),
     ).toBeGreaterThanOrEqual(3)
