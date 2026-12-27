@@ -6,6 +6,13 @@
 
 - Add **Forgot password?** reset links and passwordless email sign-in links, and track verified email addresses ([#8](https://github.com/guneet-xyz/drawspace/issues/8)).
 
+## [0.6.0](https://github.com/guneet-xyz/drawspace/compare/v0.5.2...v0.6.0) (2026-12-27)
+
+
+### Features
+
+* **ui:** add dark mode ([#61](https://github.com/guneet-xyz/drawspace/issues/61)) ([ff5168e](https://github.com/guneet-xyz/drawspace/commit/ff5168e608d209a17c18ed9c40368f6ba4526c83)), closes [#60](https://github.com/guneet-xyz/drawspace/issues/60)
+
 ## [0.5.2](https://github.com/guneet-xyz/drawspace/compare/v0.5.1...v0.5.2) (2026-12-26)
 
 
