@@ -36,7 +36,7 @@ export default async function Home() {
       <main className="mx-auto max-w-6xl px-6 pb-16">
         <section className="grid items-center gap-12 py-16 lg:grid-cols-2 lg:py-24">
           <div>
-            <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-pill-border bg-pill px-3.5 py-1.5 text-xs font-medium text-primary">
+            <span className="mb-6 inline-flex items-center gap-2 rounded-full border border-pill-border bg-pill px-3.5 py-1.5 text-xs font-medium text-primary-strong">
               <Sparkles className="size-3.5" /> A little space for big ideas
             </span>
             <h1 className="max-w-lg text-5xl leading-[1.12] font-semibold tracking-[-0.055em] sm:text-6xl">

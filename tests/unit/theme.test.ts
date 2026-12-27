@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs"
 import { runInNewContext } from "node:vm"
 import { describe, expect, it } from "vitest"
 
+import { buttonVariants } from "../../src/components/ui/button"
 import {
   parseThemePreference,
   resolveTheme,
@@ -65,10 +66,9 @@ describe("inline theme script", () => {
   })
 })
 
-const css = readFileSync(
-  new URL("../../src/app/globals.css", import.meta.url),
-  "utf8",
-)
+const readSource = (path: string) =>
+  readFileSync(new URL(`../../src/${path}`, import.meta.url), "utf8")
+const css = readSource("app/globals.css")
 
 function readTokens(block: RegExp): Record<string, string> {
   return Object.fromEntries(
@@ -97,6 +97,25 @@ function contrastOf(tokens: Record<string, string>) {
   }
 }
 
+/** The colour seen when a token shows through to the surface behind it. */
+function blend(over: string, under: string, opacity: number) {
+  const channels = [1, 3, 5].map((start) => {
+    const [top, bottom] = [over, under].map((hex) =>
+      parseInt(hex.slice(start, start + 2), 16),
+    )
+    return Math.round(top * opacity + bottom * (1 - opacity))
+  })
+  return `#${channels.map((c) => c.toString(16).padStart(2, "0")).join("")}`
+}
+
+/** Reads a class such as `hover:bg-destructive/90` as a token and opacity. */
+function readClass(classes: string, name: string) {
+  const [, token, percent] = classes.match(
+    new RegExp(`(?:^|[\\s"])${name}-([a-z-]+)(?:/(\\d+))?(?=[\\s"]|$)`),
+  )!
+  return { token, opacity: Number(percent ?? 100) / 100 }
+}
+
 const surfaces = [
   "background",
   "card",
@@ -112,7 +131,11 @@ const surfaces = [
 ]
 
 describe("light palette", () => {
-  const contrast = contrastOf(readTokens(/^:root \{\n([\s\S]*?)^\}/m))
+  const tokens = {
+    ...readTokens(/^:root \{\n([\s\S]*?)^\}/m),
+    danger: "#fef2f2", // oklch(97.1% 0.013 17.38)
+  }
+  const contrast = contrastOf(tokens)
 
   it("meets WCAG AA for grey text", () => {
     for (const [text, surface] of [
@@ -124,6 +147,46 @@ describe("light palette", () => {
         `${text} on ${surface}`,
       ).toBeGreaterThanOrEqual(4.5)
   })
+
+  it("meets WCAG AA for violet, red and brown text", () => {
+    for (const [text, ...on] of [
+      ["primary", "background", "app", "paper", "wash", "muted", "tint-soft"],
+      ["primary-strong", "tint-strong", "tint", "pill", "secondary"],
+      ["avatar-foreground", "avatar"],
+      ["destructive", "background", "popover", "accent", "danger"],
+      ["note-foreground", "note"],
+    ])
+      for (const surface of on)
+        expect(
+          contrast(text, surface),
+          `${text} on ${surface}`,
+        ).toBeGreaterThanOrEqual(4.5)
+  })
+
+  it("meets WCAG AA for main and delete buttons, also on hover", () => {
+    for (const variant of ["default", "destructive"] as const) {
+      const classes = buttonVariants({ variant })
+      const text = `${readClass(classes, "bg").token}-foreground`
+      for (const name of ["bg", "hover:bg"]) {
+        const { token, opacity } = readClass(classes, name)
+        const fill = blend(tokens[token], tokens.background, opacity)
+        expect(
+          contrastOf({ ...tokens, fill })(text, "fill"),
+          `${variant} button, ${name}`,
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+
+  it("meets WCAG AA for the large 404", () => {
+    const [classes] =
+      readSource("app/not-found.tsx").match(/"[^"]*text-6xl.*"/)!
+    const { token, opacity } = readClass(classes, "text")
+    const text = blend(tokens[token], tokens.wash, opacity)
+    expect(
+      contrastOf({ ...tokens, text })("text", "wash"),
+    ).toBeGreaterThanOrEqual(3)
+  })
 })
 
 describe("dark palette", () => {
@@ -131,7 +194,12 @@ describe("dark palette", () => {
   const contrast = contrastOf(tokens)
 
   it("meets WCAG AA for text", () => {
-    for (const text of ["foreground", "muted-foreground", "primary"])
+    for (const text of [
+      "foreground",
+      "muted-foreground",
+      "primary",
+      "primary-strong",
+    ])
       for (const surface of surfaces)
         expect(
           contrast(text, surface),
@@ -146,9 +214,9 @@ describe("dark palette", () => {
       ["destructive", "popover"],
       ["destructive", "accent"],
       ["destructive", "danger"],
-      ["primary", "tint-strong"],
-      ["primary", "secondary"],
-      ["primary", "pill"],
+      ["primary-strong", "tint-strong"],
+      ["primary-strong", "secondary"],
+      ["primary-strong", "pill"],
       ["tint-foreground", "tint-soft"],
       ["avatar-foreground", "avatar"],
       ["note-foreground", "note"],

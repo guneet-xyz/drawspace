@@ -143,7 +143,7 @@ export function MembersPanel({
         <div className="divide-y">
           {members.map((member) => (
             <div key={member.id} className="flex items-center gap-3 py-4">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-medium text-primary">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-secondary text-xs font-medium text-primary-strong">
                 {initials(member.name)}
               </span>
               <div className="min-w-0 flex-1">

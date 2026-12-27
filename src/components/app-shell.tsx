@@ -99,7 +99,7 @@ export function AppShell({
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button className="mb-7 flex w-full items-center gap-3 rounded-xl border bg-card p-3 text-left shadow-xs">
-              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-tint-strong text-sm font-semibold text-primary">
+              <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-tint-strong text-sm font-semibold text-primary-strong">
                 {workspace ? (
                   initials(workspace.name)
                 ) : (
@@ -151,7 +151,7 @@ export function AppShell({
               onClick={() => setMobileOpen(false)}
               className={cn(
                 "flex items-center gap-3 rounded-lg px-3 py-2.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground",
-                active && "bg-tint-strong font-medium text-primary",
+                active && "bg-tint-strong font-medium text-primary-strong",
               )}
             >
               <Icon className="size-4" />
@@ -200,7 +200,7 @@ export function AppShell({
             </p>
             <Link
               href="/guest"
-              className="mt-3 inline-flex items-center gap-1 text-[11px] font-medium text-primary"
+              className="mt-3 inline-flex items-center gap-1 text-[11px] font-medium text-primary-strong"
             >
               Open guest canvas <ArrowUpRight className="size-3" />
             </Link>
