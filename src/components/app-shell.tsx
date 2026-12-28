@@ -94,7 +94,7 @@ export function AppShell({
   }
   function sidebar() {
     return (
-      <div className="flex h-full flex-col p-5">
+      <div className="flex h-full min-w-0 flex-col p-5">
         <Logo href="/app" className="mb-8 ml-1" />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>

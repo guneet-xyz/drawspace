@@ -20,7 +20,8 @@ export default async function Home() {
   return (
     <div className="min-h-dvh bg-paper">
       <header className="mx-auto flex h-22 max-w-6xl items-center justify-between px-6">
-        <Logo />
+        {/* The narrowest phones have no room for the name or the arrow. */}
+        <Logo className="max-[360px]:[&>span]:hidden" />
         <div className="flex items-center gap-3">
           <ThemeMenu className="hidden text-muted-foreground sm:inline-flex" />
           <Button variant="ghost" asChild>
@@ -28,7 +29,7 @@ export default async function Home() {
           </Button>
           <Button asChild>
             <Link href="/signup">
-              Get started <ArrowRight />
+              Get started <ArrowRight className="max-[375px]:hidden" />
             </Link>
           </Button>
         </div>
@@ -66,7 +67,8 @@ export default async function Home() {
             </div>
           </div>
           <div className="relative">
-            <div className="absolute -inset-8 rounded-full bg-glow/50 blur-3xl" />
+            {/* Reaches no further than the page padding, or the page scrolls sideways. */}
+            <div className="absolute -inset-8 rounded-full bg-glow/50 blur-3xl max-xl:-inset-x-6" />
             <div className="relative -rotate-2 overflow-hidden rounded-2xl border bg-card shadow-[0_24px_80px_-25px_var(--hero-shadow)]">
               <div className="flex items-center justify-between border-b px-5 py-3">
                 <div className="flex items-center gap-2">

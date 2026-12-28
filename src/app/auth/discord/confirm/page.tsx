@@ -32,7 +32,7 @@ export default async function ConfirmDiscord({
             className="mt-6 space-y-5"
           >
             <input type="hidden" name="token" value={token} />
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm wrap-break-word text-muted-foreground">
               Connect the Discord account{" "}
               <strong className="text-foreground">
                 {request.discord_name}
