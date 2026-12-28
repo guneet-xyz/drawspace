@@ -54,6 +54,40 @@ const strokes = (count: number) =>
     })),
   ])
 
+/** Small shapes that take about 0.4 kB each as a copy, and 0.6 kB as a draft. */
+const boxes = (count: number) =>
+  scene([
+    box("box"),
+    ...Array.from({ length: count }, (_, i) =>
+      box(`box${i}`, {
+        x: (i % 40) * 30,
+        y: 200 + Math.floor(i / 40) * 30,
+        width: 25,
+        height: 25,
+      }),
+    ),
+  ])
+/** An image that can't be compressed: 3 bytes for every pixel. */
+async function picture(page: Page, size: number) {
+  const dataURL = await page.evaluate((size) => {
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = size
+    const context = canvas.getContext("2d")!
+    const pixels = context.createImageData(size, size)
+    for (let i = 0; i < pixels.data.length; i += 65536)
+      crypto.getRandomValues(pixels.data.subarray(i, i + 65536))
+    for (let i = 3; i < pixels.data.length; i += 4) pixels.data[i] = 255
+    context.putImageData(pixels, 0, 0)
+    return canvas.toDataURL("image/png")
+  }, size)
+  return scene(
+    [box("box", { type: "image", fileId: "photo", scale: [1, 1] })],
+    {
+      photo: { id: "photo", mimeType: "image/png", dataURL, created: 1 },
+    },
+  )
+}
+
 // One account for all these tests, because the app limits sign-ups per hour.
 let account:
   | {
@@ -149,6 +183,26 @@ const fillStorage = (page: Page) =>
       }
   })
 
+/** Makes an edit here that conflicts, and leaves the copy of it waiting. */
+async function ignoreConflict(page: Page, drawing: Drawing) {
+  await visit(page, drawing)
+  const { version } = await stored(page, drawing)
+  drawing.title = `Newer ${drawing.title}`
+  const newer = await page.request.patch(`/api/drawings/${drawing.id}`, {
+    headers,
+    data: { version, title: drawing.title },
+  })
+  expect(newer.status()).toBe(200)
+  await page.getByLabel("Drawing title").fill("Ignored")
+  await expect(page.getByText("Another version was saved")).toBeVisible()
+}
+const waitingCopies = (page: Page) =>
+  page.evaluate(
+    () =>
+      Object.keys(localStorage).filter((name) => name.includes(":stale:"))
+        .length,
+  )
+
 /** With browser Back, the address changes for a moment before it is held. */
 async function onDashboard(page: Page) {
   await expect(page.locator("canvas.interactive")).toHaveCount(0, {
@@ -162,6 +216,16 @@ const back = (page: Page) => page.evaluate(() => window.history.back())
 const forward = (page: Page) => page.evaluate(() => window.history.forward())
 const arrow = (page: Page) =>
   page.getByRole("button", { name: "Back to drawings" }).click()
+const outside: Record<string, (page: Page) => Promise<unknown>> = {
+  reload: (page) => page.reload(),
+  "another address": (page) =>
+    page.evaluate(() => void (window.location.href = "/app/settings")),
+  close: async (page) => {
+    const closed = page.waitForEvent("close")
+    await page.close({ runBeforeUnload: true })
+    await closed
+  },
+}
 // Excalidraw has hidden dialogs of its own.
 const dialog = (page: Page) =>
   page
@@ -226,30 +290,9 @@ for (const [name, leave] of Object.entries({ logo, back, forward, arrow }))
   })
 
 test("large drawings are saved when leaving at once", async ({ page }) => {
-  const photo = await page.evaluate(() => {
-    const canvas = document.createElement("canvas")
-    canvas.width = canvas.height = 1300
-    const context = canvas.getContext("2d")!
-    const pixels = context.createImageData(1300, 1300)
-    for (let i = 0; i < pixels.data.length; i += 65536)
-      crypto.getRandomValues(pixels.data.subarray(i, i + 65536))
-    for (let i = 3; i < pixels.data.length; i += 4) pixels.data[i] = 255
-    context.putImageData(pixels, 0, 0)
-    return canvas.toDataURL("image/png")
-  })
-  const image = box("box", { type: "image", fileId: "photo", scale: [1, 1] })
   const contents = {
     "many strokes": [strokes(2200)],
-    "a large image": [
-      scene([image], {
-        photo: {
-          id: "photo",
-          mimeType: "image/png",
-          dataURL: photo,
-          created: 1,
-        },
-      }),
-    ],
+    "a large image": [await picture(page, 1300)],
     "two that only fit alone": [strokes(1200), strokes(1200)],
   }
   for (const [name, scenes] of Object.entries(contents))
@@ -267,6 +310,96 @@ test("large drawings are saved when leaving at once", async ({ page }) => {
           moved: true,
         })
       }
+})
+
+/** Leaves an edit that has no room in this browser, in every possible way. */
+async function leaveInEveryWay(page: Page, drawing: Drawing) {
+  const isWaiting = await waitingCopies(page)
+  const prompts = recordPrompts(page)
+  const change = async (on: Page) => {
+    const title = `Leave ${Math.random().toString(36).slice(2)}`
+    await on.getByLabel("Drawing title").fill(title)
+    return title
+  }
+  for (const [name, leave] of Object.entries({ logo, back, forward, arrow }))
+    for (const isSaved of [true, false])
+      await test.step(`${name}, ${isSaved ? "saved" : "offline"}`, async () => {
+        await visit(page, drawing)
+        if (leave === forward) {
+          await logo(page)
+          await onDashboard(page)
+          await back(page)
+          await page.waitForURL(`**/${drawing.id}`)
+          await ready(page)
+        }
+        if (isSaved) {
+          drawing.title = await change(page)
+          await leave(page)
+        } else {
+          const restore = await answerSaves(page, drawing, (r) => r.abort())
+          await change(page)
+          await leave(page)
+          await expect(dialog(page)).toContainText(ASK)
+          await expect(dialog(page)).toContainText("you will lose them")
+          await page.getByRole("button", { name: "Leave without" }).click()
+          await restore()
+        }
+        await onDashboard(page)
+        await expect(dialog(page)).toHaveCount(0)
+        expect((await stored(page, drawing)).title).toBe(drawing.title)
+      })
+  expect(prompts).toEqual([])
+
+  for (const [name, leave] of Object.entries(outside))
+    await test.step(name, async () => {
+      const other = await page.context().newPage()
+      const asked = recordPrompts(other)
+      await visit(other, drawing)
+      await answerSaves(other, drawing, (route) => route.abort())
+      await change(other)
+      await leave(other)
+      await expect.poll(() => asked).toEqual(["beforeunload"])
+      if (!other.isClosed()) await other.close()
+    })
+  // Nothing was given up for these edits.
+  expect(await waitingCopies(page)).toBe(isWaiting)
+}
+
+for (const kind of ["shapes", "an image"])
+  test(`an ignored conflict in the same drawing costs no edit: ${kind}`, async ({
+    page,
+    context,
+  }) => {
+    const conflicting = await context.newPage()
+    recordPrompts(conflicting)
+    const drawing = await create(
+      page,
+      kind === "shapes" ? boxes(5500) : await picture(page, 850),
+    )
+    await ignoreConflict(conflicting, drawing)
+    await conflicting.reload()
+    await expect(conflicting.getByText(OLDER_COPY)).toBeVisible({
+      timeout: 60000,
+    })
+    await conflicting.close()
+    await page.goto("/app")
+    expect(await waitingCopies(page)).toBe(1)
+    await leaveInEveryWay(page, drawing)
+  })
+
+test("ignored conflicts in many drawings cost no edit in another", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(300000)
+  const conflicting = await context.newPage()
+  recordPrompts(conflicting)
+  for (let i = 0; i < 9; i += 1)
+    await ignoreConflict(conflicting, await create(page, boxes(1300)))
+  await conflicting.close()
+  await page.goto("/app")
+  expect(await waitingCopies(page)).toBe(9)
+  await leaveInEveryWay(page, await create(page, boxes(1300)))
 })
 
 test("an edit that is safe nowhere is never left behind without asking", async ({
@@ -415,16 +548,7 @@ test("leaving the site warns about an unsaved edit", async ({
   context,
 }) => {
   test.setTimeout(180000)
-  const ways: Record<string, (on: Page) => Promise<unknown>> = {
-    reload: (on) => on.reload(),
-    "another address": (on) =>
-      on.evaluate(() => void (window.location.href = "/app/settings")),
-    close: async (on) => {
-      const closed = on.waitForEvent("close")
-      await on.close({ runBeforeUnload: true })
-      await closed
-    },
-  }
+  const ways = { ...outside }
   // Browsers don't wait long for a page that is slow to say it has edits.
   ways["close a large drawing"] = ways.close
   for (const [name, leave] of Object.entries(ways)) {
