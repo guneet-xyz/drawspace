@@ -306,7 +306,9 @@ test("opening, viewing and closing a drawing never looks like an edit", async ({
       .getByRole("button", { name: "Create drawing", exact: true })
       .click()
     drawings[template] = (await (await creating).json()).id
-    await page.waitForURL(`**/app/drawings/${drawings[template]}`)
+    // Leaving while the new page is still loading fails in WebKit and Firefox.
+    await ready(page)
+    await page.waitForLoadState("networkidle")
     await page.goto("/app")
     await page.unroute("**/api/drawings/*/preview")
   }
