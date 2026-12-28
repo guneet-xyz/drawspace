@@ -88,7 +88,7 @@ export function MembersPanel({
       <h1 className="text-2xl font-semibold tracking-tight">
         A space for your people
       </h1>
-      <p className="mt-2 text-sm text-muted-foreground">
+      <p className="mt-2 text-sm wrap-break-word text-muted-foreground">
         Manage {workspace.name}, its members, and who can do what.
       </p>
       <section className="mt-8 rounded-2xl border bg-card p-6">

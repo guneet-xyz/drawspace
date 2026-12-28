@@ -55,7 +55,10 @@ export function EmailLinkRequest({
   })
   if (sentTo)
     return (
-      <p role="status" className="rounded-lg bg-muted p-4 text-sm">
+      <p
+        role="status"
+        className="rounded-lg bg-muted p-4 text-sm wrap-break-word"
+      >
         If an account exists for <strong>{sentTo}</strong>, we sent it a link.
         It expires in {minutes} minutes and works once.
       </p>

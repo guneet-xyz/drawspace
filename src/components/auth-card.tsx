@@ -21,7 +21,9 @@ export function AuthCard({
       <div className="m-auto w-full max-w-sm py-14">
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {description && (
-          <p className="mt-2 text-sm text-muted-foreground">{description}</p>
+          <p className="mt-2 text-sm wrap-break-word text-muted-foreground">
+            {description}
+          </p>
         )}
         <div className="mt-8">{children}</div>
         <p className="mt-6 text-center text-sm">
