@@ -1083,7 +1083,12 @@ test("a preview request that never gets an answer keeps nobody waiting", async (
   })
   const back = (on: Page) =>
     on.getByRole("button", { name: "Back to drawings" }).click()
-  const onDashboard = (on: Page) => on.waitForURL(/\/app(\?|$)/)
+  const onDashboard = async (on: Page) => {
+    await on.waitForURL(/\/app(\?|$)/)
+    await expect(
+      on.getByRole("button", { name: "New drawing", exact: true }),
+    ).toBeVisible()
+  }
   const ways: Record<string, (on: Page) => Promise<unknown>> = {
     arrow: async (on) => {
       await back(on)
