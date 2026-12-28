@@ -67,6 +67,21 @@ describe("older local copies", () => {
     vi.restoreAllMocks()
   })
 
+  it("sets aside this tab's draft, not one another tab has stored since", () => {
+    storage[KEY] = draft("Theirs", 2)
+    const name = setAsideDraft(KEY, draft("Mine"))
+    expect(storage[name]).toBe(draft("Mine"))
+    expect(readLocal(KEY)?.title).toBe("Theirs")
+    expect(titles()).toEqual(["Mine"])
+  })
+
+  it("doesn't add a copy that another tab has set aside already", () => {
+    storage[KEY] = draft("Mine")
+    const name = setAsideDraft(KEY)
+    expect(setAsideDraft(KEY, draft("Mine"))).toBe(name)
+    expect(titles()).toEqual(["Mine"])
+  })
+
   it("leaves the current draft out", () => {
     storage[KEY] = draft("Current", 2)
     expect(titles()).toEqual([])
@@ -83,7 +98,7 @@ describe("older local copies", () => {
   it("keeps the draft if it can't be moved, and only dismisses that one", () => {
     use(fakeStorage(KEY.length + 1 + draft("Full").length))
     storage[KEY] = draft("Full")
-    setAsideDraft(KEY)
+    expect(setAsideDraft(KEY)).toBe(KEY)
     expect(titles()).toEqual(["Full"])
     const [copy] = readOlderCopies(KEY, 2)
     storage[KEY] = draft("Newer")

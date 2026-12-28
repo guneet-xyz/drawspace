@@ -28,40 +28,52 @@ export function readLocal(key: string): LocalDrawing | null {
   }
 }
 
+/** Newest first. Older releases kept a single copy, without a time. */
+function olderCopyNames(key: string) {
+  return Object.keys(localStorage)
+    .filter(
+      (name) => name === `${key}:stale` || name.startsWith(`${key}:stale:`),
+    )
+    .sort()
+    .reverse()
+}
+
 /**
  * Moves an unsaved draft that no longer fits the server's version out of the
- * way of new edits. Every copy gets its own name, so that it never replaces
- * another one, and dismissing it can't affect a newer one.
+ * way of new edits, here or in other tabs. Every copy gets its own name, so
+ * that it never replaces another one, and dismissing it can't affect a newer
+ * one. Returns the name it can be found under.
  */
-export function setAsideDraft(key: string) {
+export function setAsideDraft(key: string, draft?: string | null): string {
   try {
-    const raw = localStorage.getItem(key)
-    if (raw === null) return
+    const current = localStorage.getItem(key)
+    const raw = draft ?? current
+    if (raw === null) return key
+    const names = olderCopyNames(key)
     let time = Date.now()
-    while (localStorage.getItem(`${key}:stale:${time}`) !== null) time += 1
+    while (names.includes(`${key}:stale:${time}`)) time += 1
     // First, because there may not be enough room for two.
-    localStorage.removeItem(key)
+    if (current === raw) localStorage.removeItem(key)
+    // Another tab may have done this already.
+    const known = names.find((name) => localStorage.getItem(name) === raw)
+    if (known) return known
+    const name = `${key}:stale:${time}`
     try {
-      localStorage.setItem(`${key}:stale:${time}`, raw)
+      localStorage.setItem(name, raw)
+      return name
     } catch {
-      localStorage.setItem(key, raw)
+      if (current === raw) localStorage.setItem(key, raw)
     }
   } catch {
     /* optional recovery storage */
   }
+  return key
 }
 
 /** Copies that were neither dismissed nor recovered, newest first. */
 export function readOlderCopies(key: string, version?: number): OlderCopy[] {
   try {
-    const names = Object.keys(localStorage)
-      // Older releases kept a single copy, without a time.
-      .filter(
-        (name) => name === `${key}:stale` || name.startsWith(`${key}:stale:`),
-      )
-      .sort()
-      .reverse()
-    return [key, ...names].flatMap((name) => {
+    return [key, ...olderCopyNames(key)].flatMap((name) => {
       const raw = localStorage.getItem(name)
       const copy = parseLocal(raw)
       // The draft itself only counts if it could not be set aside.

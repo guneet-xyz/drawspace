@@ -216,6 +216,8 @@ export default function CanvasEditor(props: EditorProps) {
   const sceneEdited = useRef(Boolean(initial.recovered))
   const sceneDirty = useRef(false)
   const recoveryPending = useRef(false)
+  const recoveryKey = useRef(key)
+  const storedDraft = useRef<string | null>(null)
   const persistedRecoveryRevision = useRef(initial.recovered ? 1 : 0)
   const currentVersion = useRef(props.version ?? 1)
   const revision = useRef(initial.recovered ? 1 : 0)
@@ -282,7 +284,8 @@ export default function CanvasEditor(props: EditorProps) {
         version: currentVersion.current,
       })
       try {
-        localStorage.setItem(key, payload)
+        localStorage.setItem(recoveryKey.current, payload)
+        storedDraft.current = payload
         recoveryPending.current = false
         persistedRecoveryRevision.current = targetRevision
       } catch {
@@ -293,7 +296,7 @@ export default function CanvasEditor(props: EditorProps) {
           )
       }
     },
-    [ensureSceneJson, key, mode, readOnly],
+    [ensureSceneJson, mode, readOnly],
   )
 
   const storeRecoverySafe = useCallback(() => {
@@ -386,7 +389,11 @@ export default function CanvasEditor(props: EditorProps) {
       }
     } catch (error) {
       const conflict = error instanceof ApiError && error.status === 409
-      if (conflict) blocked.current = true
+      if (conflict) {
+        blocked.current = true
+        // The next save from another tab would clear the shared draft.
+        recoveryKey.current = setAsideDraft(key, storedDraft.current)
+      }
       if (mounted.current) {
         setStatus(conflict ? "conflict" : "error")
         setMessage((error as Error).message)

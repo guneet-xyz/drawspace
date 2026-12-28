@@ -818,17 +818,30 @@ test("local copies nobody has dismissed are all kept", async ({
   await second.getByLabel("Drawing title").fill("Saved")
   await expect.poll(async () => (await stored(page, id)).title).toBe("Saved")
   await expect(second.getByRole("status")).toContainText("All changes saved")
-  await second.close()
   expect(await localCopies(page, id)).toEqual(["Copy 1", "Copy 2"])
 
-  // Dismissing both leaves the newer copy that they don't include.
+  // Not even one from a tab that is still open.
   await page.getByLabel("Drawing title").fill("Copy 3")
   await expect(page.getByText("Another version was saved")).toBeVisible()
+  await second.getByLabel("Drawing title").fill("Saved again")
+  await expect
+    .poll(async () => (await stored(page, id)).title)
+    .toBe("Saved again")
+  await expect(second.getByRole("status")).toContainText("All changes saved")
+  await second.close()
+  expect(await localCopies(page, id)).toEqual(["Copy 1", "Copy 2", "Copy 3"])
+  // Later edits here update this tab's copy instead of adding another one.
+  await page.getByLabel("Drawing title").fill("Copy 3b")
+  await expect
+    .poll(() => localCopies(page, id))
+    .toEqual(["Copy 1", "Copy 2", "Copy 3b"])
+
+  // Dismissing both leaves the newer copy that they don't include.
   await dismiss.click()
   await expect(notice).toBeVisible()
   await dismiss.click()
   await expect(notice).toHaveCount(0)
-  expect(await localCopies(page, id)).toEqual(["Copy 3"])
+  expect(await localCopies(page, id)).toEqual(["Copy 3b"])
   await open(page, id)
   await expect(notice).toBeVisible()
 })
