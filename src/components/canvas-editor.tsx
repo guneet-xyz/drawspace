@@ -111,7 +111,12 @@ export type EditorProps = {
 }
 type Status = "saved" | "unsaved" | "saving" | "error" | "conflict"
 const PREVIEW_WAIT_MS = 1000
+/**
+ * How long to wait for the server before saying so, and at most in total. A
+ * large drawing takes a while to prepare, but is then saved soon enough.
+ */
 const LEAVE_NOTICE_MS = 1000
+const LEAVE_NOTICE_LATEST_MS = 3000
 /** Long enough to read the notice. */
 const LEAVE_NOTICE_MIN_MS = 1000
 const LEAVE_WAIT_MS = 5000
@@ -293,6 +298,7 @@ export default function CanvasEditor(props: EditorProps) {
   const savedRevision = useRef(0)
   const saving = useRef<Promise<void> | null>(null)
   const sending = useRef<AbortController | null>(null)
+  const sendingSince = useRef(Infinity)
   const blocked = useRef(false)
   const recoveryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -467,6 +473,7 @@ export default function CanvasEditor(props: EditorProps) {
     async (sceneJson: string, title: string, thumbnail: string | null) => {
       const controller = new AbortController()
       sending.current = controller
+      sendingSince.current = Date.now()
       const { signal } = controller
       const earlier = unconfirmed.current.filter(
         (copy) => copy.title !== title || copy.scene !== sceneJson,
@@ -505,6 +512,7 @@ export default function CanvasEditor(props: EditorProps) {
         return await patch()
       } finally {
         sending.current = null
+        sendingSince.current = Infinity
       }
     },
     [drawingId],
@@ -880,22 +888,30 @@ export default function CanvasEditor(props: EditorProps) {
     const isOver = () => leaving.current !== request
     // Optional, so don't let a slow connection keep anyone here.
     if (isBackArrow) await Promise.race([savePreview(), wait(PREVIEW_WAIT_MS)])
+    const startedAt = Date.now()
     const attempt = saveEverything()
     let mustAsk = isBackArrow && mode === "saved"
     let noticedAt = 0
-    const notice = setTimeout(() => {
+    const notice = setInterval(() => {
+      const waited = Date.now() - Math.max(startedAt, sendingSince.current)
+      if (
+        waited < LEAVE_NOTICE_MS &&
+        Date.now() - startedAt < LEAVE_NOTICE_LATEST_MS
+      )
+        return
+      clearInterval(notice)
       if (isOver()) return
       storeRecoverySafe()
       // Whoever is told that this waits until it is saved can rely on it.
       mustAsk ||= !isKeptLocally()
       noticedAt = Date.now()
       setLeaveStep(mustAsk ? "saving" : "shortly")
-    }, LEAVE_NOTICE_MS)
+    }, 50)
     const isDone = await Promise.race([
       attempt.then(() => true),
       wait(LEAVE_WAIT_MS),
     ])
-    clearTimeout(notice)
+    clearInterval(notice)
     if (isOver()) return
     if (isUnsaved()) {
       storeRecoverySafe()

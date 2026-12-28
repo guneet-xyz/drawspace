@@ -760,7 +760,7 @@ test("staying returns the keyboard to where it was", async ({ page }) => {
 })
 
 test("large text leaves every button of the dialog within reach", async ({
-  page,
+  page: firstPage,
 }) => {
   const reachable = async (page: Page, label: string, buttons: string[]) => {
     for (const [width, height] of [
