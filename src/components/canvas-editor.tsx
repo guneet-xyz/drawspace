@@ -55,6 +55,12 @@ import {
   RECOVERY_DEBOUNCE_MS,
   rememberOpenedScene,
 } from "@/lib/canvas-sync"
+import {
+  dismissCopy,
+  readLocal,
+  readOlderCopies,
+  setAsideDraft,
+} from "@/lib/local-copies"
 import type { Scene } from "@/lib/types"
 import {
   getResolvedTheme,
@@ -63,7 +69,6 @@ import {
   useThemePreference,
 } from "@/lib/use-theme"
 import { cn } from "@/lib/utils"
-import { sceneSchema } from "@/lib/validation"
 
 import "@excalidraw/excalidraw/index.css"
 
@@ -87,28 +92,11 @@ export type EditorProps = {
   readOnly?: boolean
 }
 type Status = "saved" | "unsaved" | "saving" | "error" | "conflict"
-type LocalDrawing = { scene: Scene; title: string; version: number }
+const PREVIEW_WAIT_MS = 1000
 const EMPTY_SCENE: Scene = {
   elements: [],
   appState: { viewBackgroundColor: "#ffffff" },
   files: {},
-}
-
-function readLocal(key: string): LocalDrawing | null {
-  try {
-    const raw = localStorage.getItem(key)
-    if (!raw) return null
-    const data = JSON.parse(raw)
-    const parsed = sceneSchema.safeParse(data.scene)
-    if (!parsed.success || typeof data.title !== "string") return null
-    return {
-      scene: parsed.data,
-      title: data.title,
-      version: Number(data.version) || 1,
-    }
-  } catch {
-    return null
-  }
 }
 
 /** Returns null if there is nothing to show or the preview can't be made. */
@@ -181,22 +169,16 @@ export default function CanvasEditor(props: EditorProps) {
   const [initial] = useState(() => {
     const local = mode !== "shared" && !readOnly ? readLocal(key) : null
     const compatible = mode === "guest" || local?.version === props.version
-    const stale = mode === "saved" && local && !compatible ? local : null
     // Keep an incompatible recovery separate before new edits replace the draft.
-    if (stale) {
-      try {
-        localStorage.setItem(`${key}:stale`, json(stale))
-      } catch {
-        /* optional recovery storage */
-      }
-    }
+    if (mode === "saved" && local && !compatible) setAsideDraft(key)
     return {
       scene: (compatible && local?.scene) || props.scene || EMPTY_SCENE,
       title: (compatible && local?.title) || props.title || "Untitled sketch",
       recovered: mode === "saved" && local && compatible,
-      staleRecovery:
-        stale ||
-        (mode === "saved" && !readOnly ? readLocal(`${key}:stale`) : null),
+      olderCopies:
+        mode === "saved" && !readOnly
+          ? readOlderCopies(key, props.version)
+          : [],
     }
   })
   const [initialData] = useState(() => ({
@@ -218,7 +200,8 @@ export default function CanvasEditor(props: EditorProps) {
   const [message, setMessage] = useState("")
   const [shareOpen, setShareOpen] = useState(false)
   const [guestNotice, setGuestNotice] = useState(mode === "guest")
-  const [staleRecovery, setStaleRecovery] = useState(initial.staleRecovery)
+  const [olderCopies, setOlderCopies] = useState(initial.olderCopies)
+  const olderCopy = olderCopies[0]
   const [exporting, setExporting] = useState(false)
   const canvas = useRef<ExcalidrawImperativeAPI | null>(null)
   const latestTitle = useRef(initial.title)
@@ -603,8 +586,12 @@ export default function CanvasEditor(props: EditorProps) {
     }
   }
   async function leave() {
-    // First, so that an edit made in the meantime is still saved below.
-    await savePreview()
+    // Optional, so don't let a slow connection keep anyone here. This comes
+    // first, so that an edit made in the meantime is still saved below.
+    await Promise.race([
+      savePreview(),
+      new Promise((resolve) => setTimeout(resolve, PREVIEW_WAIT_MS)),
+    ])
     storeRecoverySafe()
     await save()
     if (
@@ -870,10 +857,11 @@ export default function CanvasEditor(props: EditorProps) {
             </div>
           </div>
         )}
-        {staleRecovery && (
+        {olderCopy && (
           <div className="absolute bottom-5 left-1/2 z-20 w-[calc(100%-2rem)] max-w-xl -translate-x-1/2 rounded-xl border bg-card p-4 shadow-lg">
             <p className="text-xs font-medium">
               An older unsaved local copy is available
+              {olderCopies.length > 1 && ` (1 of ${olderCopies.length})`}
             </p>
             <p className="mt-1 text-xs text-muted-foreground">
               The server has a newer version. Download the local copy before
@@ -891,7 +879,7 @@ export default function CanvasEditor(props: EditorProps) {
                           type: "excalidraw",
                           version: 2,
                           source: "drawspace",
-                          ...staleRecovery.scene,
+                          ...olderCopy.scene,
                         }),
                       ],
                       { type: "application/json" },
@@ -907,12 +895,8 @@ export default function CanvasEditor(props: EditorProps) {
                 size="sm"
                 variant="ghost"
                 onClick={() => {
-                  setStaleRecovery(null)
-                  try {
-                    localStorage.removeItem(`${key}:stale`)
-                  } catch {
-                    /* optional storage */
-                  }
+                  dismissCopy(olderCopy)
+                  setOlderCopies(olderCopies.slice(1))
                 }}
               >
                 Dismiss

@@ -740,3 +740,187 @@ test("the browser's Back button returns to the latest saved drawing", async ({
     .toBe("After again")
   expect((await stored(page, id)).version).toBe(3)
 })
+
+/** What this browser still holds for a drawing, by title. */
+function localCopies(page: Page, id: string): Promise<string[]> {
+  return page.evaluate(
+    (key) =>
+      Object.entries(localStorage)
+        .filter(([name]) => name.startsWith(key))
+        .map(([, value]) => JSON.parse(value).title)
+        .sort(),
+    `drawspace:recovery:${id}`,
+  )
+}
+
+/** Makes an edit in this tab lose against a newer save. */
+async function conflict(page: Page, id: string, title: string) {
+  const { version } = await stored(page, id)
+  const other = await page.request.patch(`/api/drawings/${id}`, {
+    headers,
+    data: { version, title: `Newer than ${title}` },
+  })
+  expect(other.status()).toBe(200)
+  await page.getByLabel("Drawing title").fill(title)
+  await expect(page.getByText("Another version was saved")).toBeVisible()
+}
+
+const OLDER_COPY = "An older unsaved local copy is available"
+
+test("a dismissed local copy never comes back", async ({ page }) => {
+  const { workspaceId } = await signUp(page)
+  const id = await create(page, workspaceId, "Copy", scene([box("box")]))
+  page.on("dialog", (dialog) => void dialog.accept())
+  await open(page, id)
+  await conflict(page, id, "Mine")
+  await page.reload()
+  await expect(page.getByText(OLDER_COPY)).toBeVisible({ timeout: 60000 })
+  // Still offered until someone decides.
+  await open(page, id)
+  await expect(page.getByText(OLDER_COPY)).toBeVisible()
+  await page.getByRole("button", { name: "Dismiss" }).click()
+  await expect(page.getByText(OLDER_COPY)).toHaveCount(0)
+
+  const before = await stored(page, id)
+  for (let visit = 0; visit < 3; visit += 1) {
+    await open(page, id)
+    await page.waitForTimeout(QUIET_MS)
+    await expect(page.getByText(OLDER_COPY)).toHaveCount(0)
+    expect(await localCopies(page, id)).toEqual([])
+  }
+  const after = await stored(page, id)
+  expect(after.version).toBe(before.version)
+  expect(after.updated_at).toBe(before.updated_at)
+})
+
+test("local copies nobody has dismissed are all kept", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120000)
+  const { workspaceId } = await signUp(page)
+  const id = await create(page, workspaceId, "Copies", scene([box("box")]))
+  const notice = page.getByText(OLDER_COPY)
+  const dismiss = page.getByRole("button", { name: "Dismiss" })
+  page.on("dialog", (dialog) => void dialog.accept())
+  await open(page, id)
+  for (const title of ["Copy 1", "Copy 2"]) {
+    await conflict(page, id, title)
+    await page.reload()
+    await ready(page)
+  }
+  await expect(notice).toContainText("(1 of 2)")
+  expect(await localCopies(page, id)).toEqual(["Copy 1", "Copy 2"])
+
+  // Saving an edit from another tab leaves them alone.
+  const second = await context.newPage()
+  await open(second, id)
+  await second.getByLabel("Drawing title").fill("Saved")
+  await expect.poll(async () => (await stored(page, id)).title).toBe("Saved")
+  await expect(second.getByRole("status")).toContainText("All changes saved")
+  await second.close()
+  expect(await localCopies(page, id)).toEqual(["Copy 1", "Copy 2"])
+
+  // Dismissing both leaves the newer copy that they don't include.
+  await page.getByLabel("Drawing title").fill("Copy 3")
+  await expect(page.getByText("Another version was saved")).toBeVisible()
+  await dismiss.click()
+  await expect(notice).toBeVisible()
+  await dismiss.click()
+  await expect(notice).toHaveCount(0)
+  expect(await localCopies(page, id)).toEqual(["Copy 3"])
+  await open(page, id)
+  await expect(notice).toBeVisible()
+})
+
+test("a preview request that never gets an answer keeps nobody waiting", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(240000)
+  const { workspaceId } = await signUp(page)
+  let unanswered = 0
+  await context.route("**/api/drawings/*/preview", () => {
+    unanswered += 1
+  })
+  const back = (on: Page) =>
+    on.getByRole("button", { name: "Back to drawings" }).click()
+  const onDashboard = (on: Page) => on.waitForURL(/\/app(\?|$)/)
+  const ways: Record<string, (on: Page) => Promise<unknown>> = {
+    arrow: async (on) => {
+      await back(on)
+      await onDashboard(on)
+    },
+    logo: async (on) => {
+      await on.locator('header a[href="/app"]').click()
+      await onDashboard(on)
+    },
+    "browser Back": async (on) => {
+      await on.goBack()
+      await onDashboard(on)
+    },
+    reload: (on) => on.reload(),
+    close: async (on) => {
+      const closed = on.waitForEvent("close")
+      await on.close({ runBeforeUnload: true })
+      await closed
+    },
+  }
+  for (const [name, leave] of Object.entries(ways))
+    for (const requested of [true, false]) {
+      const id = await create(page, workspaceId, name, scene([box("box")]))
+      const visit = await context.newPage()
+      visit.setDefaultTimeout(10000)
+      const dialogs: string[] = []
+      visit.on("dialog", (dialog) => {
+        dialogs.push(dialog.message())
+        void dialog.accept()
+      })
+      await visit.goto("/app")
+      await visit
+        .getByRole("link", { name, exact: true })
+        .first()
+        .click({ timeout: 30000 })
+      const asked = unanswered
+      await ready(visit)
+      // Without this, leaving is what asks for the preview, if anything does.
+      if (requested) await expect.poll(() => unanswered).toBe(asked + 1)
+      await leave(visit)
+      expect(dialogs, name).toEqual([])
+      if (!visit.isClosed()) await visit.close()
+      expect((await stored(page, id)).version).toBe(1)
+    }
+
+  // Real edits are still saved, or warned about, before leaving.
+  const id = await create(page, workspaceId, "Edited", scene([box("box")]))
+  const dialogs: string[] = []
+  page.on("dialog", (dialog) => {
+    dialogs.push(dialog.message())
+    void dialog.dismiss()
+  })
+  const asked = unanswered
+  await open(page, id)
+  await expect.poll(() => unanswered).toBe(asked + 1)
+  await drag(page, await centre(page), { x: 60, y: 40 })
+  await back(page)
+  await onDashboard(page)
+  const saved = await stored(page, id)
+  expect(saved.version).toBe(2)
+  expect(saved.scene.elements[0].x).not.toBe(0)
+  expect(saved.thumbnail).toBeTruthy()
+  expect(dialogs).toEqual([])
+
+  const other = await create(page, workspaceId, "Warned", scene([box("box")]))
+  await page.route(`**/api/drawings/${other}`, (route) => route.abort())
+  await open(page, other)
+  await expect.poll(() => unanswered).toBe(asked + 2)
+  await drag(page, await centre(page), { x: 60, y: 40 })
+  await back(page)
+  await expect.poll(() => dialogs.length).toBe(1)
+  expect(dialogs[0]).toContain("not saved to the server")
+  await expect(page).toHaveURL(new RegExp(other))
+  await page.unroute(`**/api/drawings/${other}`)
+  await back(page)
+  await onDashboard(page)
+  expect((await stored(page, other)).version).toBe(2)
+})
