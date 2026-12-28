@@ -65,9 +65,9 @@ export function LeaveDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+          <DialogTitle>
             {step !== "failed" && (
-              <Loader2 className="size-4 shrink-0 animate-spin text-primary" />
+              <Loader2 className="mr-2 inline size-4 animate-spin align-[-0.125em] text-primary" />
             )}
             {step === "failed"
               ? "Your latest changes are not saved"
