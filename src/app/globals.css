@@ -256,6 +256,13 @@
   --color-surface-high: #3a3546;
   --color-surface-low: #2b2735;
 }
+/* Darker notification text for light mode; Sonner's own misses WCAG AA. */
+:root [data-sonner-toaster][data-sonner-theme="light"] {
+  --success-text: #00802b;
+  --info-text: #096bce;
+  --warning-text: #ab5c07;
+  --error-text: var(--destructive);
+}
 .canvas-shell {
   height: calc(100dvh - 65px);
 }

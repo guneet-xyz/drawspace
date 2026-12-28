@@ -108,6 +108,41 @@ function blend(over: string, under: string, opacity: number) {
   return `#${channels.map((c) => c.toString(16).padStart(2, "0")).join("")}`
 }
 
+function hslToHex(h: number, s: number, l: number) {
+  const channels = [0, 8, 4].map((n) => {
+    const k = (n + h / 30) % 12
+    const swing = (s / 100) * Math.min(l / 100, 1 - l / 100)
+    const value = l / 100 - swing * Math.max(-1, Math.min(k - 3, 9 - k, 1))
+    return Math.round(value * 255)
+  })
+  return `#${channels.map((c) => c.toString(16).padStart(2, "0")).join("")}`
+}
+
+/** Sonner's own light colours, with ours on top. */
+function readToastTokens(tokens: Record<string, string>) {
+  const sonner = readFileSync(
+    new URL("../../node_modules/sonner/dist/styles.css", import.meta.url),
+    "utf8",
+  )
+  const light = sonner.match(
+    /^\[data-sonner-toaster\]\[data-sonner-theme='light'\] \{\n([\s\S]*?)^\}/m,
+  )![1]
+  const ours = css.match(
+    /^:root \[data-sonner-toaster\]\[data-sonner-theme="light"\] \{\n([\s\S]*?)^\}/m,
+  )![1]
+  const hover = sonner.match(/--gray2: .*;/)![0]
+  return Object.fromEntries([
+    ...[
+      ...`${hover}${light}`.matchAll(
+        /--([\w-]+): hsl\(([\d.]+), ([\d.]+)%, ([\d.]+)%\);/g,
+      ),
+    ].map(([, name, h, s, l]) => [name, hslToHex(+h, +s, +l)]),
+    ...[
+      ...ours.matchAll(/--([\w-]+): (?:(#[0-9a-f]{6})|var\(--([\w-]+)\));/g),
+    ].map(([, name, hex, token]) => [name, hex ?? tokens[token]]),
+  ]) as Record<string, string>
+}
+
 /** Reads a class such as `hover:bg-destructive/90` as a token and opacity. */
 function readClass(classes: string, name: string) {
   const [, token, percent] = classes.match(
@@ -176,6 +211,16 @@ describe("light palette", () => {
         ).toBeGreaterThanOrEqual(4.5)
       }
     }
+  })
+
+  it("meets WCAG AA for notifications, also when hovering over close", () => {
+    const toast = contrastOf(readToastTokens(tokens))
+    for (const type of ["success", "info", "warning", "error"])
+      for (const surface of [`${type}-bg`, "gray2"])
+        expect(
+          toast(`${type}-text`, surface),
+          `${type}-text on ${surface}`,
+        ).toBeGreaterThanOrEqual(4.5)
   })
 
   it("meets WCAG AA for the large 404", () => {
