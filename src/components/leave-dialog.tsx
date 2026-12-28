@@ -62,7 +62,7 @@ export function LeaveDialog({
                 : "You will leave as soon as this is done."}
           </DialogDescription>
         </DialogHeader>
-        <DialogFooter className="flex-wrap">
+        <DialogFooter className="max-sm:flex-col-reverse">
           {step !== "saving" && (
             <>
               <Button variant="ghost" onClick={onLeave}>

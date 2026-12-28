@@ -498,16 +498,28 @@ test("phones show whether an edit is saved", async ({ page }) => {
   const icon = status.locator("svg:visible")
   await expect(status).toHaveText("All changes saved")
   await expect(icon).toHaveCount(1)
+  /** Everything is on the screen, and nothing covers something else. */
   const fits = () =>
-    page.evaluate(() =>
-      [...document.querySelectorAll("header a, header button, header input")]
+    page.evaluate(() => {
+      const items = [
+        ...document.querySelectorAll(
+          "header a, header button, header input, header [role=status]",
+        ),
+      ]
         .filter((element) => element.checkVisibility())
-        .every((element) => {
-          const { left, right } = element.getBoundingClientRect()
-          return left >= 0 && right <= 320
-        }),
-    )
-  expect(await fits()).toBe(true)
+        .map((element) => element.getBoundingClientRect())
+        .sort((a, b) => a.left - b.left)
+      return items.every(
+        ({ left, right }, i) =>
+          left >= (items[i - 1]?.right ?? 0) && right <= window.innerWidth,
+      )
+    })
+  for (const width of [320, 360, 375, 390, 414, 639, 640, 768]) {
+    await page.setViewportSize({ width, height: 700 })
+    await expect.poll(fits, `${width} px`).toBe(true)
+  }
+  await page.setViewportSize({ width: 320, height: 700 })
+  await expect(page.locator("header").getByText("Share")).toHaveText("Share")
   const restore = await answerSaves(page, drawing, (route) => route.abort())
   await page.getByLabel("Drawing title").fill("On a phone")
   await expect(status).toHaveText("Unsaved changes")
