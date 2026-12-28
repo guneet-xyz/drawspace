@@ -929,9 +929,9 @@ test("a preview request that never gets an answer keeps nobody waiting", async (
   await expect.poll(() => unanswered).toBe(asked + 2)
   await drag(page, await centre(page), { x: 60, y: 40 })
   await back(page)
-  await expect(page.getByRole("dialog")).toContainText(
-    "Your latest changes are not saved",
-  )
+  await expect(
+    page.getByRole("dialog", { name: "Your latest changes are not saved" }),
+  ).toBeVisible()
   await page.getByRole("button", { name: "Stay" }).click()
   await expect(page).toHaveURL(new RegExp(other))
   await page.unroute(`**/api/drawings/${other}`)

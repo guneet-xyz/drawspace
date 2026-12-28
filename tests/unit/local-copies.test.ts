@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   dismissCopy,
+  isStored,
   readLocal,
   readOlderCopies,
   setAsideDraft,
@@ -108,6 +109,16 @@ describe("older local copies", () => {
     expect(Object.keys(storage)).toEqual([])
   })
 
+  it("tells whether exactly this copy is stored", () => {
+    expect(isStored(KEY, null)).toBe(false)
+    storage[KEY] = draft("Mine")
+    expect(isStored(KEY, draft("Mine"))).toBe(true)
+    storage[KEY] = draft("Another tab's")
+    expect(isStored(KEY, draft("Mine"))).toBe(false)
+    dismissCopy({ name: KEY, raw: draft("Mine") })
+    expect(readLocal(KEY)?.title).toBe("Another tab's")
+  })
+
   it("copes with storage that is broken or blocked", () => {
     storage[KEY] = "not json"
     expect(titles()).toEqual([])
@@ -115,5 +126,6 @@ describe("older local copies", () => {
     setAsideDraft(KEY)
     expect(readLocal(KEY)).toBeNull()
     expect(titles()).toEqual([])
+    expect(isStored(KEY, draft("Mine"))).toBe(false)
   })
 })
