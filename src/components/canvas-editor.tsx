@@ -71,6 +71,8 @@ import {
   readLocal,
   readOlderCopies,
   setAsideDraft,
+  storeDraft,
+  storeLocal,
 } from "@/lib/local-copies"
 import type { DrawingDocument, Scene } from "@/lib/types"
 import { useHistoryGuard } from "@/lib/use-history-guard"
@@ -243,8 +245,10 @@ export default function CanvasEditor(props: EditorProps) {
   const sceneEdited = useRef(Boolean(initial.recovered))
   const sceneDirty = useRef(false)
   const recoveryPending = useRef(false)
-  const recoveryKey = useRef(key)
-  const storedDraft = useRef(initial.recovered?.raw ?? null)
+  const storedDraft = useRef<{ name: string; raw: string | null }>({
+    name: key,
+    raw: initial.recovered?.raw ?? null,
+  })
   /** Sent, or about to be, without knowing whether it arrived. */
   const unconfirmed = useRef<{ title: string; scene: Scene | string } | null>(
     initial.recovered,
@@ -322,8 +326,11 @@ export default function CanvasEditor(props: EditorProps) {
         version: currentVersion.current,
       })
       try {
-        localStorage.setItem(recoveryKey.current, payload)
-        storedDraft.current = payload
+        if (mode === "guest") {
+          storeLocal(key, payload)
+          storedDraft.current = { name: key, raw: payload }
+        } else
+          storedDraft.current = storeDraft(key, payload, storedDraft.current)
         recoveryPending.current = false
         persistedRecoveryRevision.current = targetRevision
       } catch {
@@ -334,7 +341,7 @@ export default function CanvasEditor(props: EditorProps) {
           )
       }
     },
-    [ensureSceneJson, mode, readOnly],
+    [ensureSceneJson, key, mode, readOnly],
   )
 
   const storeRecoverySafe = useCallback(() => {
@@ -362,7 +369,7 @@ export default function CanvasEditor(props: EditorProps) {
   const isKeptLocally = useCallback(
     () =>
       persistedRecoveryRevision.current === revision.current &&
-      isStored(recoveryKey.current, storedDraft.current) &&
+      isStored(storedDraft.current) &&
       // Someone who can't edit the drawing any more isn't offered a copy.
       !refused.current,
     [],
@@ -476,8 +483,7 @@ export default function CanvasEditor(props: EditorProps) {
       }
       savedRevision.current = capturedRevision
       if (revision.current === capturedRevision) {
-        if (mode === "saved")
-          dismissCopy({ name: key, raw: storedDraft.current })
+        if (mode === "saved") dismissCopy(storedDraft.current)
         if (mounted.current) {
           setStatus("saved")
           setMessage("")
@@ -492,7 +498,7 @@ export default function CanvasEditor(props: EditorProps) {
       if (conflict) {
         blocked.current = true
         // The next save from another tab would clear the shared draft.
-        recoveryKey.current = setAsideDraft(key, storedDraft.current)
+        storedDraft.current = setAsideDraft(key, storedDraft.current.raw)
       }
       refused.current =
         error instanceof ApiError && [403, 404].includes(error.status)
