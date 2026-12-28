@@ -254,6 +254,7 @@ export default function CanvasEditor(props: EditorProps) {
     initial.recovered,
   )
   const refused = useRef(false)
+  const storageFailed = useRef(false)
   const persistedRecoveryRevision = useRef(initial.recovered ? 1 : 0)
   const currentVersion = useRef(props.version ?? 1)
   const revision = useRef(initial.recovered ? 1 : 0)
@@ -333,8 +334,10 @@ export default function CanvasEditor(props: EditorProps) {
           storedDraft.current = storeDraft(key, payload, storedDraft.current)
         recoveryPending.current = false
         persistedRecoveryRevision.current = targetRevision
+        storageFailed.current = false
       } catch {
         recoveryPending.current = false
+        storageFailed.current = true
         if (mode === "guest")
           throw new Error(
             "Browser storage is full or unavailable. Download your drawing to keep it safe.",
@@ -597,15 +600,17 @@ export default function CanvasEditor(props: EditorProps) {
       timer.current = setTimeout(() => void flush.current(), 1500)
     }
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      flushRecoveryRef.current()
       if (!mustHold()) return
-      // Whoever stays has it saved sooner; whoever leaves may still make it.
-      if (mode === "saved") void flush.current()
-      if (mode === "saved" || !isKeptLocally()) {
-        event.preventDefault()
-        event.returnValue = ""
-      }
+      // Browsers close a tab without asking if this takes too long, and Safari
+      // only waits for 50 ms. So nothing slow may happen before the answer.
+      if (mode === "guest" && !storageFailed.current) flushRecoveryRef.current()
+      if (mode === "guest" && isKeptLocally()) return
+      event.preventDefault()
+      event.returnValue = ""
+      // Whoever stays has it saved sooner.
+      setTimeout(() => void flush.current(), 0)
     }
+    const pageHide = () => flushRecoveryRef.current()
     const visibility = () => {
       if (document.visibilityState === "hidden") {
         flushRecoveryRef.current()
@@ -613,6 +618,7 @@ export default function CanvasEditor(props: EditorProps) {
       }
     }
     window.addEventListener("beforeunload", beforeUnload)
+    window.addEventListener("pagehide", pageHide)
     document.addEventListener("visibilitychange", visibility)
     return () => {
       mounted.current = false
@@ -631,6 +637,7 @@ export default function CanvasEditor(props: EditorProps) {
       flushRecoveryRef.current()
       forgetCachedPages.current()
       window.removeEventListener("beforeunload", beforeUnload)
+      window.removeEventListener("pagehide", pageHide)
       document.removeEventListener("visibilitychange", visibility)
     }
   }, [initial.recovered, isKeptLocally, mode, mustHold])

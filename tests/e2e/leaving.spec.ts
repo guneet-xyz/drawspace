@@ -410,6 +410,7 @@ test("leaving the site warns about an unsaved edit", async ({
   page,
   context,
 }) => {
+  test.setTimeout(180000)
   const ways: Record<string, (on: Page) => Promise<unknown>> = {
     reload: (on) => on.reload(),
     "another address": (on) =>
@@ -420,8 +421,13 @@ test("leaving the site warns about an unsaved edit", async ({
       await closed
     },
   }
+  // Browsers don't wait long for a page that is slow to say it has edits.
+  ways["close a large drawing"] = ways.close
   for (const [name, leave] of Object.entries(ways)) {
-    const drawing = await create(page, scene([box("box")]))
+    const drawing = await create(
+      page,
+      name.includes("large") ? strokes(2200) : scene([box("box")]),
+    )
     const other = await context.newPage()
     const prompts = recordPrompts(other)
     await visit(other, drawing)
@@ -436,6 +442,31 @@ test("leaving the site warns about an unsaved edit", async ({
     await next.goto("/login")
     await next.evaluate(() => localStorage.clear())
     await next.close()
+  }
+
+  // If there is room, what was drawn just before is there on returning.
+  for (const [name, leave] of Object.entries(ways)) {
+    if (name.includes("large")) continue
+    const drawing = await create(page, scene([box("box")]))
+    const other = await context.newPage()
+    recordPrompts(other)
+    await visit(other, drawing)
+    await select(other)
+    await answerSaves(other, drawing, (route) => route.abort())
+    await edit(other)
+    await leave(other)
+    if (!other.isClosed()) {
+      await other.waitForLoadState()
+      await other.close()
+    }
+    expect((await stored(page, drawing)).moved, name).toBe(false)
+    await visit(page, drawing)
+    await expect
+      .poll(async () => (await stored(page, drawing)).moved, {
+        message: name,
+        timeout: 20000,
+      })
+      .toBe(true)
   }
 })
 
