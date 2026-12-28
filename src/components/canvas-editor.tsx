@@ -654,7 +654,7 @@ export default function CanvasEditor(props: EditorProps) {
                 variant="outline"
                 size="sm"
                 disabled={exporting}
-                aria-label="Download drawing"
+                aria-label="Export drawing"
               >
                 {exporting ? (
                   <Loader2 className="animate-spin" />
@@ -695,7 +695,7 @@ export default function CanvasEditor(props: EditorProps) {
             <Button size="sm" asChild>
               <Link href="/signup">
                 <LogIn />
-                <span className="hidden sm:inline">Create account</span>
+                <span className="max-sm:sr-only">Create account</span>
               </Link>
             </Button>
           )}

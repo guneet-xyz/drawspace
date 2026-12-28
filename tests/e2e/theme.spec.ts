@@ -507,7 +507,7 @@ test("switching theme never saves or changes a drawing, and previews and exports
   await visitor.close()
 
   // Exporting from dark mode still gives a light image.
-  await page.getByRole("button", { name: "Download drawing" }).click()
+  await page.getByRole("button", { name: "Export drawing" }).click()
   const downloading = page.waitForEvent("download")
   await page.getByRole("menuitem", { name: "Image (.png)" }).click()
   const png = await readFile(await (await downloading).path())

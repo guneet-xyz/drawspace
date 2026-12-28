@@ -53,7 +53,10 @@ export function DialogTitle({
 }: React.ComponentProps<typeof DialogPrimitive.Title>) {
   return (
     <DialogPrimitive.Title
-      className={cn("text-lg font-semibold tracking-tight", className)}
+      className={cn(
+        "text-lg font-semibold tracking-tight wrap-anywhere",
+        className,
+      )}
       {...props}
     />
   )
@@ -64,7 +67,10 @@ export function DialogDescription({
 }: React.ComponentProps<typeof DialogPrimitive.Description>) {
   return (
     <DialogPrimitive.Description
-      className={cn("text-sm leading-relaxed text-muted-foreground", className)}
+      className={cn(
+        "text-sm leading-relaxed wrap-anywhere text-muted-foreground",
+        className,
+      )}
       {...props}
     />
   )
