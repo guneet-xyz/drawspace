@@ -486,6 +486,27 @@ test("a save without an answer keeps nobody for good", async ({ page }) => {
   }
 })
 
+/**
+ * Runs cases that mostly wait next to each other, three at a time. Each has its
+ * own storage, like another browser.
+ */
+async function sideBySide<T>(
+  page: Page,
+  cases: T[],
+  run: (page: Page, item: T) => Promise<void>,
+) {
+  await signIn(page)
+  const waiting = [...cases]
+  const next = async () => {
+    for (let item = waiting.shift(); item; item = waiting.shift()) {
+      const context = await page.context().browser()!.newContext()
+      await run(await context.newPage(), item)
+      await context.close()
+    }
+  }
+  await Promise.all([next(), next(), next()])
+}
+
 /** Holds the first save back, and lets others through. */
 async function holdFirstSave(page: Page, drawing: Drawing) {
   const sent: Route[] = []
@@ -496,10 +517,15 @@ async function holdFirstSave(page: Page, drawing: Drawing) {
 }
 
 test("leaving without saving saves nothing, even if a save is running", async ({
-  page,
+  page: firstPage,
 }) => {
-  for (const [name, leave] of Object.entries({ logo, back, arrow }))
-    for (const isRunning of [true, false]) {
+  const cases = Object.entries({ logo, back, arrow }).flatMap(([name, leave]) =>
+    [true, false].map((isRunning) => ({ name, leave, isRunning })),
+  )
+  await sideBySide(
+    firstPage,
+    cases,
+    async (page, { name, leave, isRunning }) => {
       const label = `${name}, ${isRunning ? "running" : "at once"}`
       const drawing = await create(page, scene([box("box")]))
       await visit(page, drawing)
@@ -539,57 +565,63 @@ test("leaving without saving saves nothing, even if a save is running", async ({
         version: 3,
         moved: false,
       })
-    }
+    },
+  )
 })
 
-test("a slow save still arrives after leaving", async ({ page }) => {
-  for (const [name, leave] of Object.entries({ logo, back }))
-    for (const edits of ["at once", "running", "two edits"]) {
-      const label = `${name}, ${edits}`
-      const drawing = await create(page, scene([box("box")]))
-      await visit(page, drawing)
-      await select(page)
-      let sent = 0
-      await answerSaves(page, drawing, async (route) => {
-        sent += 1
-        await new Promise((resolve) => setTimeout(resolve, 7000))
-        await route.continue().catch(() => {})
+test("a slow save still arrives after leaving", async ({ page: firstPage }) => {
+  const cases = Object.entries({ logo, back }).flatMap(([name, leave]) =>
+    ["at once", "running", "two edits"].map((edits) => ({
+      name,
+      leave,
+      edits,
+    })),
+  )
+  await sideBySide(firstPage, cases, async (page, { name, leave, edits }) => {
+    const label = `${name}, ${edits}`
+    const drawing = await create(page, scene([box("box")]))
+    await visit(page, drawing)
+    await select(page)
+    let sent = 0
+    await answerSaves(page, drawing, async (route) => {
+      sent += 1
+      await new Promise((resolve) => setTimeout(resolve, 7000))
+      await route.continue().catch(() => {})
+    })
+    await edit(page)
+    if (edits !== "at once") await expect.poll(() => sent).toBe(1)
+    if (edits === "two edits")
+      await page.getByLabel("Drawing title").fill(`Second ${drawing.title}`)
+    await leave(page)
+    await expect.soft(dialog(page)).toContainText("continues after you leave")
+    await onDashboard(page)
+    await expect.soft(page.getByText("is still being saved")).toBeVisible()
+    await expect
+      .poll(async () => (await stored(page, drawing)).version, {
+        message: label,
+        timeout: 20000,
       })
-      await edit(page)
-      if (edits !== "at once") await expect.poll(() => sent).toBe(1)
-      if (edits === "two edits")
-        await page.getByLabel("Drawing title").fill(`Second ${drawing.title}`)
-      await leave(page)
-      await expect.soft(dialog(page)).toContainText("continues after you leave")
-      await onDashboard(page)
-      await expect.soft(page.getByText("is still being saved")).toBeVisible()
-      await expect
-        .poll(async () => (await stored(page, drawing)).version, {
-          message: label,
-          timeout: 20000,
-        })
-        .toBe(edits === "two edits" ? 3 : 2)
-      expect(await stored(page, drawing), label).toMatchObject({
-        moved: true,
-        title: `${edits === "two edits" ? "Second " : ""}${drawing.title}`,
-      })
-      expect(sent, label).toBe(edits === "two edits" ? 2 : 1)
-      const preview = await page.request.get(
-        `/api/drawings/${drawing.id}/thumbnail`,
-        RETRY,
+      .toBe(edits === "two edits" ? 3 : 2)
+    expect(await stored(page, drawing), label).toMatchObject({
+      moved: true,
+      title: `${edits === "two edits" ? "Second " : ""}${drawing.title}`,
+    })
+    expect(sent, label).toBe(edits === "two edits" ? 2 : 1)
+    const preview = await page.request.get(
+      `/api/drawings/${drawing.id}/thumbnail`,
+      RETRY,
+    )
+    expect(preview.status(), label).toBe(200)
+    await expect
+      .poll(() =>
+        page.evaluate(
+          (id) =>
+            Object.keys(localStorage).filter((key) => key.includes(id)).length,
+          drawing.id,
+        ),
       )
-      expect(preview.status(), label).toBe(200)
-      await expect
-        .poll(() =>
-          page.evaluate(
-            (id) =>
-              Object.keys(localStorage).filter((key) => key.includes(id))
-                .length,
-            drawing.id,
-          ),
-        )
-        .toBe(0)
-    }
+      .toBe(0)
+  })
 })
 
 test("opening a drawing again while it is still being saved loses nothing", async ({
@@ -730,8 +762,7 @@ test("staying returns the keyboard to where it was", async ({ page }) => {
 test("large text leaves every button of the dialog within reach", async ({
   page,
 }) => {
-  test.setTimeout(300000)
-  const reachable = async (label: string, buttons: string[]) => {
+  const reachable = async (page: Page, label: string, buttons: string[]) => {
     for (const [width, height] of [
       [320, 640],
       [640, 320],
@@ -795,11 +826,11 @@ test("large text leaves every button of the dialog within reach", async ({
     }
   }
   const all = ["Leave without saving", "Export backup", "Stay"]
-  for (const isKept of [false, true]) {
+  await sideBySide(firstPage, ["not kept", "kept"], async (page, label) => {
     const drawing = await create(page, scene([box("box")]))
     await page.setViewportSize({ width: 1280, height: 720 })
     await visit(page, drawing)
-    if (!isKept) await fillStorage(page)
+    if (label === "not kept") await fillStorage(page)
     const held: Route[] = []
     let isOffline = false
     await answerSaves(page, drawing, (route) =>
@@ -808,18 +839,17 @@ test("large text leaves every button of the dialog within reach", async ({
     await page.evaluate(() => {
       document.documentElement.style.fontSize = "200%"
     })
-    const label = isKept ? "kept" : "not kept"
     await page.getByLabel("Drawing title").fill("Large text")
     await page.getByRole("button", { name: "Back to drawings" }).click()
     await expect(dialog(page)).toContainText("Still saving", { timeout: 8000 })
-    await reachable(`slow, ${label}`, all)
+    await reachable(page, `slow, ${label}`, all)
     isOffline = true
     await held[0].abort()
     await expect(dialog(page)).toContainText(ASK)
-    await reachable(`failed, ${label}`, all)
+    await reachable(page, `failed, ${label}`, all)
     await page.getByRole("button", { name: "Leave without" }).click()
     await onDashboard(page)
-  }
+  })
 })
 
 test("an edit that is kept in this browser is left without asking", async ({
