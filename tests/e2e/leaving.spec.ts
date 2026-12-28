@@ -1,0 +1,521 @@
+import {
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+  type Route,
+} from "@playwright/test"
+
+const origin = process.env.E2E_BASE_URL || "http://localhost:3000"
+const headers = { Origin: origin }
+const ASK = "Your latest changes are not saved"
+const OLDER_COPY = "An older unsaved local copy is available"
+
+type Element = Record<string, unknown>
+type Scene = {
+  elements: Element[]
+  appState: Record<string, unknown>
+  files: Record<string, unknown>
+}
+const scene = (elements: Element[], files: Scene["files"] = {}): Scene => ({
+  elements,
+  appState: { viewBackgroundColor: "#ffffff" },
+  files,
+})
+const box = (id: string, rest: Element = {}): Element => ({
+  id,
+  type: "rectangle",
+  x: 0,
+  y: 0,
+  width: 240,
+  height: 120,
+  strokeColor: "#1e1e1e",
+  backgroundColor: "#ffec99",
+  fillStyle: "solid",
+  ...rest,
+})
+/** A box to move, and pen strokes around it that take about 2.6 kB each. */
+const strokes = (count: number) =>
+  scene([
+    box("box"),
+    ...Array.from({ length: count }, (_, i) => ({
+      id: `stroke${i}`,
+      type: "freedraw",
+      x: (i % 50) * 60,
+      y: 300 + Math.floor(i / 50) * 60,
+      width: 40,
+      height: 40,
+      points: Array.from({ length: 40 }, (_, k) => [
+        k + 0.12345,
+        ((k * 7) % 40) + 0.54321,
+      ]),
+      simulatePressure: true,
+      strokeColor: "#1e1e1e",
+    })),
+  ])
+
+// One account for all these tests, because the app limits sign-ups per hour.
+let account:
+  | {
+      workspaceId: string
+      cookies: Awaited<ReturnType<BrowserContext["cookies"]>>
+    }
+  | undefined
+async function signIn(page: Page) {
+  if (!account) {
+    const registered = await page.request.post("/api/auth/register", {
+      headers,
+      data: {
+        name: "Leaver",
+        email: `leaving-${Date.now()}@example.com`,
+        password: "testing-a-strong-password",
+      },
+    })
+    expect(registered.status()).toBe(201)
+    const [workspace] = await (await page.request.get("/api/workspaces")).json()
+    account = {
+      workspaceId: workspace.id,
+      cookies: await page.context().cookies(),
+    }
+  }
+  await page.context().addCookies(account.cookies)
+  return account.workspaceId
+}
+
+async function create(page: Page, content: Scene) {
+  const title = `Leave ${Math.random().toString(36).slice(2)}`
+  const created = await page.request.post("/api/drawings", {
+    headers,
+    data: { workspaceId: await signIn(page), title, scene: content },
+  })
+  expect(created.status()).toBe(201)
+  return { id: (await created.json()).id as string, title }
+}
+type Drawing = Awaited<ReturnType<typeof create>>
+
+async function stored(page: Page, { id }: Drawing) {
+  const drawing = await (await page.request.get(`/api/drawings/${id}`)).json()
+  return {
+    version: drawing.version as number,
+    title: drawing.title as string,
+    moved: drawing.scene.elements.find((e: Element) => e.id === "box").x !== 0,
+  }
+}
+
+async function ready(page: Page) {
+  await expect(page.locator("canvas.interactive")).toBeVisible({
+    timeout: 60000,
+  })
+  await expect(page.getByTestId("toolbar-rectangle")).toBeAttached()
+}
+/** From the dashboard, so that the browser can go back inside the app. */
+async function visit(page: Page, drawing: Drawing) {
+  await page.goto("/app")
+  const link = page.getByRole("link", { name: drawing.title, exact: true })
+  // The dashboard can miss a click while it is still loading.
+  await expect(async () => {
+    if (!page.url().includes(drawing.id)) await link.click({ timeout: 5000 })
+    await page.waitForURL(`**/${drawing.id}`, { timeout: 5000 })
+  }).toPass({ timeout: 60000 })
+  await ready(page)
+}
+
+/** Moves the selected box by one step, which takes no time at all. */
+async function select(page: Page) {
+  const bounds = (await page.locator("canvas.interactive").boundingBox())!
+  await page.getByTestId("main-menu-trigger").click()
+  await page.getByTestId("main-menu-trigger").click()
+  await page.mouse.click(bounds.x + bounds.width / 2, bounds.y + 100)
+  await page.keyboard.press("ControlOrMeta+a")
+  await expect(
+    page.locator(".selected-shape-actions .panelColumn"),
+  ).toBeVisible()
+}
+const edit = (page: Page) => page.keyboard.press("ArrowRight")
+
+/** Leaves no room for a local copy, like large drawings do. */
+const fillStorage = (page: Page) =>
+  page.evaluate(() => {
+    let size = 2 ** 22
+    for (let i = 0; size > 64; i += 1)
+      try {
+        localStorage.setItem(`filler${i}`, "x".repeat(size))
+      } catch {
+        size /= 2
+      }
+  })
+
+/** With browser Back, the address changes for a moment before it is held. */
+async function onDashboard(page: Page) {
+  await expect(page.locator("canvas.interactive")).toHaveCount(0, {
+    timeout: 15000,
+  })
+  await page.waitForURL(/\/app(\?|$)/)
+}
+const logo = (page: Page) =>
+  page.locator('header a[href="/app"], header a[href="/"]').first().click()
+const back = (page: Page) => page.evaluate(() => window.history.back())
+const forward = (page: Page) => page.evaluate(() => window.history.forward())
+const arrow = (page: Page) =>
+  page.getByRole("button", { name: "Back to drawings" }).click()
+// Excalidraw has hidden dialogs of its own.
+const dialog = (page: Page) =>
+  page
+    .getByRole("dialog")
+    .filter({ has: page.getByRole("button", { name: "Stay" }) })
+
+function recordPrompts(page: Page) {
+  const prompts: string[] = []
+  page.on("dialog", (prompt) => {
+    prompts.push(prompt.type())
+    void prompt.accept().catch(() => {})
+  })
+  return prompts
+}
+
+/** Answers saves of a drawing in a special way, and nothing else. */
+async function answerSaves(
+  page: Page,
+  drawing: Drawing,
+  answer: (route: Route) => unknown,
+) {
+  const isDrawing = (url: URL) => url.pathname === `/api/drawings/${drawing.id}`
+  await page.route(isDrawing, (route) =>
+    route.request().method() === "PATCH" ? answer(route) : route.continue(),
+  )
+  return () => page.unroute(isDrawing)
+}
+
+test.beforeEach(() => test.setTimeout(180000))
+
+for (const [name, leave] of Object.entries({ logo, back, forward, arrow }))
+  test(`an edit is saved when leaving at once: ${name}`, async ({ page }) => {
+    const prompts = recordPrompts(page)
+    const drawing = await create(page, scene([box("box")]))
+    await visit(page, drawing)
+    if (leave === forward) {
+      await logo(page)
+      await onDashboard(page)
+      await back(page)
+      await page.waitForURL(`**/${drawing.id}`)
+      await ready(page)
+    }
+    await fillStorage(page)
+    await select(page)
+    await edit(page)
+    await leave(page)
+    await onDashboard(page)
+    await expect(dialog(page)).toHaveCount(0)
+    expect(prompts).toEqual([])
+    expect(await stored(page, drawing)).toMatchObject({
+      version: 2,
+      moved: true,
+    })
+    // The browser's history still works the way it did.
+    if (leave === back) await forward(page)
+    else await back(page)
+    await page.waitForURL(`**/${drawing.id}`)
+    await ready(page)
+    await back(page)
+    await onDashboard(page)
+    expect((await stored(page, drawing)).version).toBe(2)
+  })
+
+test("large drawings are saved when leaving at once", async ({ page }) => {
+  const photo = await page.evaluate(() => {
+    const canvas = document.createElement("canvas")
+    canvas.width = canvas.height = 1300
+    const context = canvas.getContext("2d")!
+    const pixels = context.createImageData(1300, 1300)
+    for (let i = 0; i < pixels.data.length; i += 65536)
+      crypto.getRandomValues(pixels.data.subarray(i, i + 65536))
+    for (let i = 3; i < pixels.data.length; i += 4) pixels.data[i] = 255
+    context.putImageData(pixels, 0, 0)
+    return canvas.toDataURL("image/png")
+  })
+  const image = box("box", { type: "image", fileId: "photo", scale: [1, 1] })
+  const contents = {
+    "many strokes": [strokes(2200)],
+    "a large image": [
+      scene([image], {
+        photo: {
+          id: "photo",
+          mimeType: "image/png",
+          dataURL: photo,
+          created: 1,
+        },
+      }),
+    ],
+    "two that only fit alone": [strokes(1200), strokes(1200)],
+  }
+  for (const [name, scenes] of Object.entries(contents))
+    for (const leave of [logo, back])
+      for (const content of scenes) {
+        const drawing = await create(page, content)
+        await visit(page, drawing)
+        await select(page)
+        await edit(page)
+        await leave(page)
+        await onDashboard(page)
+        await expect(dialog(page)).toHaveCount(0)
+        expect(await stored(page, drawing), name).toMatchObject({
+          version: 2,
+          moved: true,
+        })
+      }
+})
+
+test("an edit that is safe nowhere is never left behind without asking", async ({
+  page,
+}) => {
+  const fail = (status: number, error: string) => (route: Route) =>
+    route.fulfill({ status, json: { error } })
+  const failures: Record<string, [(route: Route) => unknown, string]> = {
+    offline: [(route) => route.abort(), "could not be reached"],
+    "too large": [fail(413, "Drawing is too large."), "too large"],
+    "signed out": [fail(401, "Please sign in."), "Please sign in"],
+    "no access": [fail(404, "Not found."), "Not found"],
+    conflict: [fail(409, "Changed in another tab."), "another tab"],
+  }
+  for (const [name, [answer, reason]] of Object.entries(failures))
+    for (const leave of name === "offline" ? [logo, back, arrow] : [logo]) {
+      const drawing = await create(page, scene([box("box")]))
+      await visit(page, drawing)
+      // Without access, not even a copy that fits would be offered again.
+      if (name === "no access") await page.evaluate(() => localStorage.clear())
+      else await fillStorage(page)
+      await select(page)
+      const restore = await answerSaves(page, drawing, answer)
+      await edit(page)
+      await leave(page)
+      await expect(dialog(page), name).toContainText(ASK)
+      await expect(dialog(page)).toContainText(reason)
+      await expect(dialog(page)).toContainText("you will lose them")
+      const downloading = page.waitForEvent("download")
+      await page.getByRole("button", { name: "Export backup" }).last().click()
+      await downloading
+
+      await page.getByRole("button", { name: "Stay" }).click()
+      await expect(dialog(page)).toHaveCount(0)
+      await expect(page).toHaveURL(new RegExp(drawing.id))
+      expect((await stored(page, drawing)).version).toBe(1)
+      await leave(page)
+      await expect(dialog(page)).toContainText(ASK)
+      await page.getByRole("button", { name: "Leave without saving" }).click()
+      await onDashboard(page)
+      expect((await stored(page, drawing)).version).toBe(1)
+      await restore()
+    }
+})
+
+test("a save without an answer keeps nobody for good", async ({ page }) => {
+  let held: Route[] = []
+  for (const leave of [logo, back, arrow]) {
+    const drawing = await create(page, scene([box("box")]))
+    await visit(page, drawing)
+    await fillStorage(page)
+    await select(page)
+    await answerSaves(page, drawing, (route) => held.push(route))
+    await edit(page)
+    await leave(page)
+    await expect(dialog(page)).toContainText("Saving your changes…")
+    await expect(dialog(page)).toContainText("Still saving", { timeout: 8000 })
+    // The answer arrives after all, so there is nothing left to decide.
+    if (leave === logo) for (const route of held) await route.continue()
+    else await page.getByRole("button", { name: "Leave without" }).click()
+    await onDashboard(page)
+    expect((await stored(page, drawing)).moved).toBe(leave === logo)
+
+    // What was left behind must not turn up later and undo newer work.
+    if (leave === logo) continue
+    const newer = await page.request.patch(`/api/drawings/${drawing.id}`, {
+      headers,
+      data: { version: 1, title: "Newer" },
+    })
+    expect(newer.ok()).toBe(true)
+    for (const route of held.splice(0)) await route.continue().catch(() => {})
+    await page.waitForTimeout(500)
+    expect(await stored(page, drawing)).toEqual({
+      version: 2,
+      title: "Newer",
+      moved: false,
+    })
+    held = []
+  }
+})
+
+test("an edit that is kept in this browser is left without asking", async ({
+  page,
+}) => {
+  const prompts = recordPrompts(page)
+  for (const leave of [logo, back]) {
+    const drawing = await create(page, scene([box("box")]))
+    await visit(page, drawing)
+    await select(page)
+    const restore = await answerSaves(page, drawing, (route) => route.abort())
+    await edit(page)
+    await leave(page)
+    await onDashboard(page)
+    await expect(dialog(page)).toHaveCount(0)
+    await restore()
+    await visit(page, drawing)
+    await expect(page.getByText("Recovered your unsaved changes")).toBeVisible()
+    await expect
+      .poll(async () => (await stored(page, drawing)).moved, { timeout: 15000 })
+      .toBe(true)
+    expect((await stored(page, drawing)).version).toBe(2)
+  }
+  expect(prompts).toEqual([])
+})
+
+test("a save that arrives without an answer is not someone else's", async ({
+  page,
+}) => {
+  const silently = async (route: Route) => {
+    await route.fetch()
+    await route.abort()
+  }
+  // Leaving: the edit is on the server, and its local copy is not needed.
+  const left = await create(page, scene([box("box")]))
+  await visit(page, left)
+  await select(page)
+  const restore = await answerSaves(page, left, silently)
+  await edit(page)
+  await logo(page)
+  await onDashboard(page)
+  await restore()
+  await visit(page, left)
+  await page.waitForTimeout(3000)
+  await expect(page.getByText(OLDER_COPY)).toHaveCount(0)
+  await expect(page.getByText("Another version was saved")).toHaveCount(0)
+  expect(await stored(page, left)).toMatchObject({ version: 2, moved: true })
+
+  // Staying: the next edit is saved on top of it.
+  const drawing = await create(page, scene([box("box")]))
+  await visit(page, drawing)
+  await select(page)
+  const answerAgain = await answerSaves(page, drawing, silently)
+  await edit(page)
+  await expect(page.getByText("Your changes are not saved")).toBeVisible()
+  await answerAgain()
+  await page.getByLabel("Drawing title").fill("On top")
+  await expect
+    .poll(async () => (await stored(page, drawing)).title)
+    .toBe("On top")
+  await expect(page.getByText("Another version was saved")).toHaveCount(0)
+  expect(await stored(page, drawing)).toMatchObject({ version: 3, moved: true })
+})
+
+test("leaving the site warns about an unsaved edit", async ({
+  page,
+  context,
+}) => {
+  const ways: Record<string, (on: Page) => Promise<unknown>> = {
+    reload: (on) => on.reload(),
+    "another address": (on) =>
+      on.evaluate(() => void (window.location.href = "/app/settings")),
+    close: async (on) => {
+      const closed = on.waitForEvent("close")
+      await on.close({ runBeforeUnload: true })
+      await closed
+    },
+  }
+  for (const [name, leave] of Object.entries(ways)) {
+    const drawing = await create(page, scene([box("box")]))
+    const other = await context.newPage()
+    const prompts = recordPrompts(other)
+    await visit(other, drawing)
+    await fillStorage(other)
+    await select(other)
+    await answerSaves(other, drawing, (route) => route.abort())
+    await edit(other)
+    await leave(other)
+    await expect.poll(() => prompts, name).toEqual(["beforeunload"])
+    if (!other.isClosed()) await other.close()
+    const next = await context.newPage()
+    await next.goto("/login")
+    await next.evaluate(() => localStorage.clear())
+    await next.close()
+  }
+})
+
+test("a guest drawing that doesn't fit in this browser asks before leaving", async ({
+  page,
+}) => {
+  const toSignup = (on: Page) => on.locator('header a[href="/signup"]').click()
+  for (const [leave, target] of [
+    [logo, /\/$/],
+    [back, /\/$/],
+    [arrow, /\/$/],
+    [toSignup, /\/signup$/],
+  ] as const) {
+    await page.goto("/")
+    await page.evaluate(() => localStorage.clear())
+    await page.locator('a[href="/guest"]').first().click()
+    await ready(page)
+    await page.waitForTimeout(500)
+    await fillStorage(page)
+    await page.getByLabel("Drawing title").fill("Too big")
+    await leave(page)
+    await expect(dialog(page)).toContainText(ASK)
+    await expect(dialog(page)).toContainText("Browser storage is full")
+    await page.getByRole("button", { name: "Stay" }).click()
+    await expect(page.getByLabel("Drawing title")).toHaveValue("Too big")
+
+    // With room again, it is kept and leaving doesn't ask.
+    await page.evaluate(() => {
+      for (const name of Object.keys(localStorage))
+        if (name.startsWith("filler")) localStorage.removeItem(name)
+    })
+    await page.getByLabel("Drawing title").fill("Fits")
+    await leave(page)
+    await page.waitForURL(target)
+    expect(
+      await page.evaluate(
+        () => JSON.parse(localStorage.getItem("drawspace:guest")!).title,
+      ),
+    ).toBe("Fits")
+  }
+
+  const prompts = recordPrompts(page)
+  await page.goto("/guest")
+  await ready(page)
+  await page.getByLabel("Drawing title").fill("Kept")
+  await page.reload()
+  await ready(page)
+  expect(prompts).toEqual([])
+  await fillStorage(page)
+  await page.getByLabel("Drawing title").fill(`Too big ${"x".repeat(140)}`)
+  await page.reload()
+  expect(prompts).toEqual(["beforeunload"])
+})
+
+test("phones show whether an edit is saved", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 })
+  const drawing = await create(page, scene([box("box")]))
+  await visit(page, drawing)
+  const status = page.locator('header [role="status"]')
+  const icon = status.locator("svg:visible")
+  await expect(status).toHaveText("All changes saved")
+  await expect(icon).toHaveCount(1)
+  const fits = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll("header a, header button, header input")]
+        .filter((element) => element.checkVisibility())
+        .every((element) => {
+          const { left, right } = element.getBoundingClientRect()
+          return left >= 0 && right <= 320
+        }),
+    )
+  expect(await fits()).toBe(true)
+  const restore = await answerSaves(page, drawing, (route) => route.abort())
+  await page.getByLabel("Drawing title").fill("On a phone")
+  await expect(status).toHaveText("Unsaved changes")
+  await expect(icon).toHaveCount(1)
+  await expect(status).toHaveText("Not saved")
+  await expect(icon).toHaveCount(1)
+  expect(await fits()).toBe(true)
+  await restore()
+  await page.getByRole("button", { name: "Retry save" }).click()
+  await expect(status).toHaveText("All changes saved")
+})

@@ -1,8 +1,14 @@
 import type { Scene } from "@/lib/types"
 import { sceneSchema } from "@/lib/validation"
 
-export type LocalDrawing = { scene: Scene; title: string; version: number }
-export type OlderCopy = LocalDrawing & { name: string; raw: string }
+export type LocalDrawing = {
+  scene: Scene
+  title: string
+  version: number
+  /** Exactly as stored, to recognise it later. */
+  raw: string
+}
+export type OlderCopy = LocalDrawing & { name: string }
 
 function parseLocal(raw: string | null): LocalDrawing | null {
   try {
@@ -14,6 +20,7 @@ function parseLocal(raw: string | null): LocalDrawing | null {
       scene: parsed.data,
       title: data.title,
       version: Number(data.version) || 1,
+      raw,
     }
   } catch {
     return null
@@ -78,17 +85,33 @@ export function readOlderCopies(key: string, version?: number): OlderCopy[] {
       const copy = parseLocal(raw)
       // The draft itself only counts if it could not be set aside.
       if (!raw || !copy || (name === key && copy.version === version)) return []
-      return [{ ...copy, name, raw }]
+      return [{ ...copy, name }]
     })
   } catch {
     return []
   }
 }
 
-/** Removes exactly this copy, not one that has replaced it since. */
-export function dismissCopy({ name, raw }: OlderCopy) {
+/** Whether exactly this is stored, and not something that has replaced it. */
+export function isStored(name: string, raw: string | null) {
   try {
-    if (localStorage.getItem(name) === raw) localStorage.removeItem(name)
+    return raw !== null && localStorage.getItem(name) === raw
+  } catch {
+    return false
+  }
+}
+
+/** Removes exactly this copy, not one that has replaced it since. */
+export function dismissCopy({
+  name,
+  raw,
+}: {
+  name: string
+  raw: string | null
+}) {
+  if (!isStored(name, raw)) return
+  try {
+    localStorage.removeItem(name)
   } catch {
     /* optional recovery storage */
   }

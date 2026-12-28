@@ -12,6 +12,7 @@ A self-hosted home for sketches, diagrams, and shared ideas. Built with **Next.j
 - Create, rename, duplicate, delete, search, sort, and favorite drawings; grid/list views.
 - The complete Excalidraw drawing experience, including images, libraries, importing files, and PNG/SVG/`.excalidraw` exports.
 - Debounced autosave, canvas thumbnails, browser recovery, retry states, and optimistic concurrency checks. Stale tabs cannot silently overwrite a newer save.
+- Leaving a drawing saves it first. Drawspace only asks when an edit is neither saved nor kept in the browser.
 - Opening or viewing a drawing doesn't count as an edit, so its edited time and place on the dashboard stay the same. If it has no thumbnail yet, opening it as someone who can edit adds one.
 - Guest mode: one browser-local drawing, no account required. Copy it into a workspace after signing in.
 - Read-only public share links with 7-day, 30-day, or no expiry; immediate server-side revocation.
