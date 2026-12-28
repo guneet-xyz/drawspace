@@ -4,6 +4,7 @@ import {
   Excalidraw,
   exportToBlob,
   exportToSvg,
+  getNonDeletedElements,
   getSceneVersion,
   MainMenu,
   restore,
@@ -61,6 +62,7 @@ import {
   buildRecoveryPayload,
   buildSavePayload,
   computeSceneFingerprint,
+  fingerprintDrawing,
   isSameDrawing,
   RECOVERY_DEBOUNCE_MS,
   rememberOpenedScene,
@@ -68,9 +70,11 @@ import {
 import {
   dismissCopy,
   isStored,
+  readDiscarded,
   readLocal,
   readOlderCopies,
   setAsideDraft,
+  storeDiscarded,
   storeDraft,
   storeLocal,
 } from "@/lib/local-copies"
@@ -107,7 +111,9 @@ export type EditorProps = {
 }
 type Status = "saved" | "unsaved" | "saving" | "error" | "conflict"
 const PREVIEW_WAIT_MS = 1000
-const LEAVE_NOTICE_MS = 500
+const LEAVE_NOTICE_MS = 1000
+/** Long enough to read the notice. */
+const LEAVE_NOTICE_MIN_MS = 1000
 const LEAVE_WAIT_MS = 5000
 const EMPTY_SCENE: Scene = {
   elements: [],
@@ -115,10 +121,32 @@ const EMPTY_SCENE: Scene = {
   files: {},
 }
 
+/** `hasAsked`: the question is open, but a later save can still settle it. */
+type Leaving = { go: () => void; hasAsked?: boolean }
+type Sent = { title: string; scene: Scene | string }
+type LeftEditor = {
+  draft: () => string | null
+  /** Stops it from starting another save. Returns what may still arrive. */
+  takeOver: () => Sent[]
+  abort: () => void
+}
+/** Editors that were left while they were still saving, by drawing. */
+const leftEditors = new Map<string, LeftEditor>()
+
+const parseSent = ({ title, scene }: Sent) => ({
+  title,
+  scene: typeof scene === "string" ? (JSON.parse(scene) as Scene) : scene,
+})
+
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 /** Returns null if there is nothing to show or the preview can't be made. */
-async function renderPreview(editor: ExcalidrawImperativeAPI | null) {
+async function renderPreview(
+  editor: Pick<
+    ExcalidrawImperativeAPI,
+    "getSceneElements" | "getAppState" | "getFiles"
+  > | null,
+) {
   if (!editor?.getSceneElements().length) return null
   try {
     const blob = await exportToBlob({
@@ -144,6 +172,10 @@ async function renderPreview(editor: ExcalidrawImperativeAPI | null) {
     return null
   }
 }
+
+/** What Excalidraw's keyboard shortcuts need to have the focus. */
+const findCanvas = () =>
+  document.querySelector<HTMLElement>(".canvas-shell .excalidraw-container")
 
 function downloadBlob(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob)
@@ -249,9 +281,9 @@ export default function CanvasEditor(props: EditorProps) {
     name: key,
     raw: initial.recovered?.raw ?? null,
   })
-  /** Sent, or about to be, without knowing whether it arrived. */
-  const unconfirmed = useRef<{ title: string; scene: Scene | string } | null>(
-    initial.recovered,
+  /** Sent, or about to be, without knowing whether it arrived. Newest first. */
+  const unconfirmed = useRef<Sent[]>(
+    initial.recovered ? [initial.recovered] : [],
   )
   const refused = useRef(false)
   const storageFailed = useRef(false)
@@ -270,11 +302,23 @@ export default function CanvasEditor(props: EditorProps) {
   const flushRecoveryRef = useRef<() => void>(() => {})
   const forgetCachedPages = useRef<() => void>(() => {})
   const mounted = useRef(true)
-  const leaving = useRef<{ go: () => void } | null>(null)
+  const leaving = useRef<Leaving | null>(null)
   const [leaveStep, setLeaveStep] = useState<LeaveStep | null>(null)
   const [leaveKept, setLeaveKept] = useState(false)
   /** The last edit that may be left behind unsaved. */
   const releasedRevision = useRef(0)
+  /** The last edit that someone chose to leave without saving. */
+  const discardedRevision = useRef(0)
+  /** Someone was told that saving continues after leaving. */
+  const isPromised = useRef(false)
+  /** This drawing was opened again, and that editor continues from here. */
+  const isTakenOver = useRef(false)
+  const leftEditor = useRef<LeftEditor | null>(null)
+  const earlierEditor = useRef<LeftEditor | null>(null)
+  const pressed = useRef<{ target: Element; before: Element | null } | null>(
+    null,
+  )
+  const focusBack = useRef<HTMLElement | null>(null)
 
   const ensureSceneJson = useCallback((): string => {
     if (
@@ -378,18 +422,45 @@ export default function CanvasEditor(props: EditorProps) {
     [],
   )
 
-  const finishLeaving = useCallback(() => {
+  /** Leaves. A save that is still running continues. */
+  const finishLeaving = useCallback((releasing: number) => {
     const { go } = leaving.current ?? {}
     leaving.current = null
-    releasedRevision.current = revision.current
-    // Whatever has not arrived by now must not turn up later.
-    sending.current?.abort()
+    focusBack.current = null
+    releasedRevision.current = releasing
     setLeaveStep(null)
     go?.()
   }, [])
+  const isDiscarded = useCallback(
+    () => isUnsaved() && discardedRevision.current === revision.current,
+    [isUnsaved],
+  )
+
+  /** Tells someone who has left already, or is about to. */
+  const tellNotSaved = useCallback(
+    (title: string, isStillSaving = false) => {
+      const options = { id: `left:${drawingId}`, duration: 10000 }
+      if (!isKeptLocally())
+        toast.error(`Your last change to “${title}” was not saved.`, {
+          ...options,
+          duration: Infinity,
+        })
+      else if (isStillSaving)
+        toast.info(
+          `“${title}” is still being saved. A copy is kept in this browser until that is done.`,
+          options,
+        )
+      else
+        toast.info(
+          `“${title}” is not saved yet. A copy is kept in this browser. You can continue with it when you open this drawing here again.`,
+          options,
+        )
+    },
+    [drawingId, isKeptLocally],
+  )
 
   /**
-   * Sends a save. If the server already has exactly this, or the one before
+   * Sends a save. If the server already has exactly this, or an earlier one
    * that we never heard back about, that is not somebody else's change.
    */
   const send = useCallback(
@@ -397,8 +468,15 @@ export default function CanvasEditor(props: EditorProps) {
       const controller = new AbortController()
       sending.current = controller
       const { signal } = controller
-      const patch = () =>
-        api<{ version: number }>(`/drawings/${drawingId}`, {
+      const earlier = unconfirmed.current.filter(
+        (copy) => copy.title !== title || copy.scene !== sceneJson,
+      )
+      const patch = () => {
+        unconfirmed.current = [{ title, scene: sceneJson }, ...earlier].slice(
+          0,
+          5,
+        )
+        return api<{ version: number }>(`/drawings/${drawingId}`, {
           method: "PATCH",
           signal,
           body: buildSavePayload({
@@ -408,27 +486,21 @@ export default function CanvasEditor(props: EditorProps) {
             thumbnail,
           }),
         })
+      }
       try {
         return await patch()
       } catch (error) {
-        if (!(error instanceof ApiError))
-          unconfirmed.current = { title, scene: sceneJson }
         if (!(error instanceof ApiError) || error.status !== 409) throw error
         const server = await api<DrawingDocument>(`/drawings/${drawingId}`, {
           signal,
         }).catch(() => null)
-        const isOurs = (copy: typeof unconfirmed.current) =>
-          server &&
-          copy &&
-          isSameDrawing(server, {
-            title: copy.title,
-            scene:
-              typeof copy.scene === "string"
-                ? JSON.parse(copy.scene)
-                : copy.scene,
-          })
-        if (server && isOurs({ title, scene: sceneJson })) return server
-        if (!server || !isOurs(unconfirmed.current)) throw error
+        if (!server) throw error
+        const isOurs = (copy: Sent) => isSameDrawing(server, parseSent(copy))
+        if (isOurs({ title, scene: sceneJson })) return server
+        const isExpected =
+          earlier.some(isOurs) ||
+          readDiscarded(server.id).includes(fingerprintDrawing(server))
+        if (isTakenOver.current || !isExpected) throw error
         currentVersion.current = server.version
         return await patch()
       } finally {
@@ -439,8 +511,8 @@ export default function CanvasEditor(props: EditorProps) {
   )
 
   const runSave = useCallback(async () => {
-    if (readOnly || mode === "shared") return
-    if (blocked.current || revision.current === savedRevision.current) {
+    if (readOnly || mode === "shared" || isTakenOver.current) return
+    if (blocked.current || !isUnsaved() || isDiscarded()) {
       if (recoveryPending.current || sceneDirty.current) {
         storeRecoverySafe()
       }
@@ -477,26 +549,41 @@ export default function CanvasEditor(props: EditorProps) {
           storeRecovery({ force: true, title: titleSnapshot, sceneJson })
         }
         // A failed preview must not prevent saving the actual drawing.
-        const thumbnail = await renderPreview(canvas.current)
+        const drawn = liveScene.current
+        const thumbnail = await renderPreview(
+          mounted.current || !drawn
+            ? canvas.current
+            : {
+                getSceneElements: () => getNonDeletedElements(drawn.elements),
+                getAppState: () => drawn.appState,
+                getFiles: () => drawn.files,
+              },
+        )
+        if (isTakenOver.current || isDiscarded()) return
         const result = await send(sceneJson, titleSnapshot, thumbnail)
         currentVersion.current = result.version
-        unconfirmed.current = null
         refused.current = false
         if (!mounted.current) forgetCachedPages.current()
+        if (isTakenOver.current) return
+        unconfirmed.current = []
+        if (drawingId) storeDiscarded(drawingId, [])
       }
       savedRevision.current = capturedRevision
       if (revision.current === capturedRevision) {
         if (mode === "saved") dismissCopy(storedDraft.current)
+        if (drawingId && leftEditors.get(drawingId) === leftEditor.current)
+          leftEditors.delete(drawingId)
         if (mounted.current) {
           setStatus("saved")
           setMessage("")
-          if (leaving.current) finishLeaving()
+          if (leaving.current?.hasAsked) finishLeaving(capturedRevision)
         }
       } else {
         storeRecovery({ force: true })
         if (mounted.current) setStatus("unsaved")
       }
     } catch (error) {
+      if (isTakenOver.current) return
       const conflict = error instanceof ApiError && error.status === 409
       if (conflict) {
         blocked.current = true
@@ -514,10 +601,12 @@ export default function CanvasEditor(props: EditorProps) {
             : "Drawspace could not be reached. Check your connection.",
         )
       }
-      if (!mounted.current && mustHold() && !isKeptLocally())
-        toast.error(`Your last change to “${titleSnapshot}” was not saved.`, {
-          duration: Infinity,
-        })
+      if (
+        !isDiscarded() &&
+        (isPromised.current ||
+          (!mounted.current && mustHold() && !isKeptLocally()))
+      )
+        tellNotSaved(titleSnapshot)
     } finally {
       if (
         mounted.current &&
@@ -530,9 +619,12 @@ export default function CanvasEditor(props: EditorProps) {
       }
     }
   }, [
+    drawingId,
     ensureSceneJson,
     finishLeaving,
+    isDiscarded,
     isKeptLocally,
+    isUnsaved,
     key,
     mustHold,
     mode,
@@ -540,6 +632,7 @@ export default function CanvasEditor(props: EditorProps) {
     send,
     storeRecovery,
     storeRecoverySafe,
+    tellNotSaved,
   ])
 
   /** Saves the latest edit, unless a save is already running. */
@@ -595,6 +688,15 @@ export default function CanvasEditor(props: EditorProps) {
   }, [props.version, router, save, storeRecoverySafe])
   useEffect(() => {
     mounted.current = true
+    // This continues with what an earlier editor has not finished saving.
+    const left = drawingId ? leftEditors.get(drawingId) : undefined
+    if (drawingId && left && left.draft() === initial.recovered?.raw) {
+      leftEditors.delete(drawingId)
+      unconfirmed.current = [...unconfirmed.current, ...left.takeOver()]
+      earlierEditor.current = left
+      toast.dismiss(`left:${drawingId}`)
+    }
+    isTakenOver.current = false
     if (initial.recovered) {
       toast.info("Recovered your unsaved changes from this browser")
       timer.current = setTimeout(() => void flush.current(), 1500)
@@ -636,11 +738,22 @@ export default function CanvasEditor(props: EditorProps) {
       }
       flushRecoveryRef.current()
       forgetCachedPages.current()
+      if (drawingId && saving.current && !isDiscarded()) {
+        leftEditor.current = {
+          draft: () => storedDraft.current.raw,
+          takeOver: () => {
+            isTakenOver.current = true
+            return unconfirmed.current
+          },
+          abort: () => sending.current?.abort(),
+        }
+        leftEditors.set(drawingId, leftEditor.current)
+      }
       window.removeEventListener("beforeunload", beforeUnload)
       window.removeEventListener("pagehide", pageHide)
       document.removeEventListener("visibilitychange", visibility)
     }
-  }, [initial.recovered, isKeptLocally, mode, mustHold])
+  }, [drawingId, initial.recovered, isDiscarded, isKeptLocally, mode, mustHold])
   // Leaving normally saves first. This catches an edit made in the last moment,
   // before Excalidraw is gone and with it what the preview is made from.
   useLayoutEffect(
@@ -760,14 +873,23 @@ export default function CanvasEditor(props: EditorProps) {
       leaving.current.go = go
       return
     }
-    const request = { go }
+    // Already decided, and on the way out.
+    if (isUnsaved() && !mustHold()) return go()
+    const request: Leaving = { go }
     leaving.current = request
     const isOver = () => leaving.current !== request
     // Optional, so don't let a slow connection keep anyone here.
     if (isBackArrow) await Promise.race([savePreview(), wait(PREVIEW_WAIT_MS)])
     const attempt = saveEverything()
+    let mustAsk = isBackArrow && mode === "saved"
+    let noticedAt = 0
     const notice = setTimeout(() => {
-      if (!isOver()) setLeaveStep("saving")
+      if (isOver()) return
+      storeRecoverySafe()
+      // Whoever is told that this waits until it is saved can rely on it.
+      mustAsk ||= !isKeptLocally()
+      noticedAt = Date.now()
+      setLeaveStep(mustAsk ? "saving" : "shortly")
     }, LEAVE_NOTICE_MS)
     const isDone = await Promise.race([
       attempt.then(() => true),
@@ -777,10 +899,10 @@ export default function CanvasEditor(props: EditorProps) {
     if (isOver()) return
     if (isUnsaved()) {
       storeRecoverySafe()
-      const mustAsk = isBackArrow && mode === "saved"
       setLeaveKept(isKeptLocally())
       if (mustAsk || !isKeptLocally()) {
         if (!isDone) {
+          noticedAt ||= Date.now()
           setLeaveStep("slow")
           await attempt
           if (isOver()) return
@@ -788,15 +910,56 @@ export default function CanvasEditor(props: EditorProps) {
         if (isUnsaved()) {
           setLeaveKept(isKeptLocally())
           setLeaveStep("failed")
+          request.hasAsked = true
           return
         }
       }
     }
-    finishLeaving()
+    const releasing = revision.current
+    if (noticedAt) {
+      await wait(noticedAt + LEAVE_NOTICE_MIN_MS - Date.now())
+      if (isOver()) return
+      if (savedRevision.current < releasing) {
+        isPromised.current = Boolean(saving.current)
+        tellNotSaved(latestTitle.current, isPromised.current)
+      }
+    }
+    finishLeaving(releasing)
+  }
+  function leaveWithoutSaving() {
+    discardedRevision.current = revision.current
+    // It may have arrived already, but nothing more is sent.
+    if (drawingId)
+      storeDiscarded(drawingId, [
+        ...readDiscarded(drawingId),
+        ...unconfirmed.current.map((sent) =>
+          fingerprintDrawing(parseSent(sent)),
+        ),
+      ])
+    sending.current?.abort()
+    earlierEditor.current?.abort()
+    finishLeaving(revision.current)
   }
   function stay() {
     leaving.current = null
     setLeaveStep(null)
+  }
+  /** Where the keyboard was, before a click on the way out moved it. */
+  function rememberFocus() {
+    const active = document.activeElement
+    const control = pressed.current?.target.closest("a, button")
+    const before =
+      control && (active === control || active === document.body)
+        ? pressed.current?.before
+        : active
+    focusBack.current =
+      before instanceof HTMLElement && before !== document.body
+        ? before
+        : findCanvas()
+  }
+  function returnFocus() {
+    const target = focusBack.current
+    if (target) (target.isConnected ? target : findCanvas())?.focus()
   }
   function goBack() {
     void leave(() => {
@@ -829,6 +992,15 @@ export default function CanvasEditor(props: EditorProps) {
     <div
       className="h-dvh overflow-hidden bg-background"
       onClickCapture={followLink}
+      onPointerDownCapture={(event) => {
+        pressed.current = {
+          target: event.target as Element,
+          before: document.activeElement,
+        }
+      }}
+      onKeyDownCapture={() => {
+        pressed.current = null
+      }}
     >
       <header className="flex h-[65px] items-center justify-between gap-2 border-b px-3 sm:px-5">
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-4">
@@ -1140,7 +1312,9 @@ export default function CanvasEditor(props: EditorProps) {
         exporting={exporting}
         onExport={() => void exportDrawing("excalidraw")}
         onStay={stay}
-        onLeave={finishLeaving}
+        onLeave={leaveWithoutSaving}
+        onOpenFocus={rememberFocus}
+        onCloseFocus={returnFocus}
       />
       {drawingId && workspaceId && (
         <ShareDialog

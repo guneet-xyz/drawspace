@@ -150,6 +150,10 @@ async function ready(page: Page) {
 /** From the dashboard, so that the browser can go back inside the app. */
 async function visit(page: Page, drawing: Drawing) {
   await page.goto("/app")
+  await openAgain(page, drawing)
+}
+/** Without loading the page anew, so whatever is still being sent continues. */
+async function openAgain(page: Page, drawing: Drawing) {
   const link = page.getByRole("link", { name: drawing.title, exact: true })
   // The dashboard can miss a click while it is still loading.
   await expect(async () => {
@@ -479,6 +483,342 @@ test("a save without an answer keeps nobody for good", async ({ page }) => {
       moved: false,
     })
     held = []
+  }
+})
+
+/** Holds the first save back, and lets others through. */
+async function holdFirstSave(page: Page, drawing: Drawing) {
+  const sent: Route[] = []
+  await answerSaves(page, drawing, (route) => {
+    if (sent.push(route) > 1) return route.continue()
+  })
+  return sent
+}
+
+test("leaving without saving saves nothing, even if a save is running", async ({
+  page,
+}) => {
+  for (const [name, leave] of Object.entries({ logo, back, arrow }))
+    for (const isRunning of [true, false]) {
+      const label = `${name}, ${isRunning ? "running" : "at once"}`
+      const drawing = await create(page, scene([box("box")]))
+      await visit(page, drawing)
+      await fillStorage(page)
+      await select(page)
+      const sent = await holdFirstSave(page, drawing)
+      await edit(page)
+      if (isRunning) await expect.poll(() => sent.length).toBe(1)
+      await leave(page)
+      await expect(dialog(page)).toContainText("Still saving", {
+        timeout: 8000,
+      })
+      await page.getByRole("button", { name: "Leave without" }).click()
+      await onDashboard(page)
+      await page.evaluate(() => localStorage.clear())
+
+      // Opened again before the cancelled save arrives, which nobody can stop.
+      await (leave === back ? visit : openAgain)(page, drawing)
+      expect(sent.length, label).toBe(1)
+      expect(await stored(page, drawing), label).toMatchObject({
+        version: 1,
+        moved: false,
+      })
+      const late = await page.request.patch(`/api/drawings/${drawing.id}`, {
+        headers,
+        data: sent[0].request().postDataJSON(),
+      })
+      expect(late.status()).toBe(200)
+      await page.getByLabel("Drawing title").fill("Next edit")
+      await expect
+        .poll(async () => (await stored(page, drawing)).title, {
+          message: label,
+        })
+        .toBe("Next edit")
+      await expect(page.getByText("Another version was saved")).toHaveCount(0)
+      expect(await stored(page, drawing), label).toMatchObject({
+        version: 3,
+        moved: false,
+      })
+    }
+})
+
+test("a slow save still arrives after leaving", async ({ page }) => {
+  for (const [name, leave] of Object.entries({ logo, back }))
+    for (const edits of ["at once", "running", "two edits"]) {
+      const label = `${name}, ${edits}`
+      const drawing = await create(page, scene([box("box")]))
+      await visit(page, drawing)
+      await select(page)
+      let sent = 0
+      await answerSaves(page, drawing, async (route) => {
+        sent += 1
+        await new Promise((resolve) => setTimeout(resolve, 7000))
+        await route.continue().catch(() => {})
+      })
+      await edit(page)
+      if (edits !== "at once") await expect.poll(() => sent).toBe(1)
+      if (edits === "two edits")
+        await page.getByLabel("Drawing title").fill(`Second ${drawing.title}`)
+      await leave(page)
+      await expect.soft(dialog(page)).toContainText("continues after you leave")
+      await onDashboard(page)
+      await expect.soft(page.getByText("is still being saved")).toBeVisible()
+      await expect
+        .poll(async () => (await stored(page, drawing)).version, {
+          message: label,
+          timeout: 20000,
+        })
+        .toBe(edits === "two edits" ? 3 : 2)
+      expect(await stored(page, drawing), label).toMatchObject({
+        moved: true,
+        title: `${edits === "two edits" ? "Second " : ""}${drawing.title}`,
+      })
+      expect(sent, label).toBe(edits === "two edits" ? 2 : 1)
+      const preview = await page.request.get(
+        `/api/drawings/${drawing.id}/thumbnail`,
+        RETRY,
+      )
+      expect(preview.status(), label).toBe(200)
+      await expect
+        .poll(() =>
+          page.evaluate(
+            (id) =>
+              Object.keys(localStorage).filter((key) => key.includes(id))
+                .length,
+            drawing.id,
+          ),
+        )
+        .toBe(0)
+    }
+})
+
+test("opening a drawing again while it is still being saved loses nothing", async ({
+  page,
+}) => {
+  for (const order of ["old save first", "new save first"]) {
+    const drawing = await create(page, scene([box("box")]))
+    await visit(page, drawing)
+    await select(page)
+    const sent = await holdFirstSave(page, drawing)
+    await edit(page)
+    await logo(page)
+    await onDashboard(page)
+    await openAgain(page, drawing)
+    await expect(page.getByText("Recovered your unsaved changes")).toBeVisible()
+    if (order === "old save first") {
+      await sent[0].continue()
+      await expect
+        .poll(async () => (await stored(page, drawing)).version)
+        .toBe(2)
+    }
+    await page.getByLabel("Drawing title").fill("Opened again")
+    await expect
+      .poll(async () => (await stored(page, drawing)).title)
+      .toBe("Opened again")
+    if (order === "new save first") await sent[0].continue()
+    await page.waitForTimeout(1500)
+    expect(await stored(page, drawing), order).toMatchObject({
+      title: "Opened again",
+      moved: true,
+    })
+    await expect(page.getByText("Another version was saved")).toHaveCount(0)
+    await expect(page.getByText("was not saved")).toHaveCount(0)
+    drawing.title = "Opened again"
+    await page.reload()
+    await ready(page)
+    await expect(page.getByText(OLDER_COPY)).toHaveCount(0)
+    await page.request.delete(`/api/drawings/${drawing.id}`, { headers })
+  }
+})
+
+test("a copy that could not be saved after leaving is mentioned", async ({
+  page,
+}) => {
+  const drawing = await create(page, scene([box("box")]))
+  await visit(page, drawing)
+  await select(page)
+  await answerSaves(page, drawing, async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 7000))
+    await route.abort()
+  })
+  await edit(page)
+  await logo(page)
+  await onDashboard(page)
+  await expect(page.getByText("is still being saved")).toBeVisible()
+  await expect(page.getByText("is not saved yet")).toBeVisible()
+  await openAgain(page, drawing)
+  await expect(page.getByText("is not saved yet")).toHaveCount(0)
+  await expect(page.getByText("Recovered your unsaved changes")).toBeVisible()
+})
+
+test("the message is not shown for a moment only", async ({ page }) => {
+  for (const [delay, isShown] of [
+    [650, false],
+    [1100, true],
+  ] as const) {
+    const drawing = await create(page, scene([box("box")]))
+    await visit(page, drawing)
+    await fillStorage(page)
+    await select(page)
+    await answerSaves(page, drawing, async (route) => {
+      await new Promise((resolve) => setTimeout(resolve, delay))
+      await route.continue()
+    })
+    await page.evaluate(() => {
+      const frames: number[] = []
+      Object.assign(window, { frames_: frames })
+      const look = () => {
+        if (document.body.innerText.includes("Saving your changes…"))
+          frames.push(performance.now())
+        requestAnimationFrame(look)
+      }
+      look()
+    })
+    await edit(page)
+    await logo(page)
+    await onDashboard(page)
+    const shown = await page.evaluate(() => {
+      const { frames_: frames } = window as unknown as { frames_: number[] }
+      return frames.length ? frames[frames.length - 1] - frames[0] : 0
+    })
+    if (isShown) expect(shown).toBeGreaterThan(850)
+    else expect(shown).toBe(0)
+    expect((await stored(page, drawing)).moved).toBe(true)
+  }
+})
+
+test("staying returns the keyboard to where it was", async ({ page }) => {
+  const drawing = await create(page, scene([box("box")]))
+  await visit(page, drawing)
+  await answerSaves(page, drawing, (route) => route.abort())
+  const title = page.getByLabel("Drawing title")
+  const stay = {
+    button: () => page.getByRole("button", { name: "Stay" }).click(),
+    Escape: () => page.keyboard.press("Escape"),
+  }
+  await fillStorage(page)
+  await select(page)
+  for (const leave of [logo, back, arrow])
+    for (const [name, close] of Object.entries(stay)) {
+      await edit(page)
+      await leave(page)
+      await expect(dialog(page)).toContainText(ASK)
+      await close()
+      await expect(page.locator(".excalidraw-container")).toBeFocused()
+      await page.keyboard.press("r")
+      await expect(page.getByTestId("toolbar-rectangle"), name).toBeChecked()
+      await page.keyboard.press("v")
+      await expect(page.getByTestId("toolbar-selection")).toBeChecked()
+      await page.keyboard.press("ControlOrMeta+a")
+    }
+  for (const leave of [logo, back]) {
+    await title.fill("Renamed")
+    await leave(page)
+    await expect(dialog(page)).toContainText(ASK)
+    await page.keyboard.press("Escape")
+    await expect(title).toBeFocused()
+  }
+  // Someone who uses the keyboard continues from the link they were on.
+  const link = page.locator('header a[href="/app"]')
+  await link.focus()
+  await page.keyboard.press("Enter")
+  await expect(dialog(page)).toContainText(ASK)
+  await page.keyboard.press("Escape")
+  await expect(link).toBeFocused()
+})
+
+test("large text leaves every button of the dialog within reach", async ({
+  page,
+}) => {
+  test.setTimeout(300000)
+  const reachable = async (label: string, buttons: string[]) => {
+    for (const [width, height] of [
+      [320, 640],
+      [640, 320],
+      [568, 320],
+    ]) {
+      await page.setViewportSize({ width, height })
+      const size = `${label}, ${width} x ${height}`
+      const isOnScreen = (name: string) =>
+        dialog(page)
+          .getByRole("button", { name })
+          .evaluate((button) => {
+            const box = button.getBoundingClientRect()
+            const text = document.createRange()
+            text.selectNodeContents(button)
+            const label = text.getBoundingClientRect()
+            return (
+              [box, label].every(
+                ({ left, top, right, bottom }) =>
+                  left >= 0 &&
+                  top >= 0 &&
+                  right <= innerWidth &&
+                  bottom <= innerHeight,
+              ) &&
+              label.left >= box.left &&
+              label.right <= box.right &&
+              [box.top + 4, box.bottom - 4].every((y) =>
+                button.contains(
+                  document.elementFromPoint(box.left + box.width / 2, y),
+                ),
+              )
+            )
+          })
+      // By scrolling, like a finger does.
+      const middle = [width / 2, height / 2] as const
+      await page.mouse.move(...middle)
+      for (const name of buttons)
+        await expect(async () => {
+          for (const by of [-2000, ...Array(12).fill(60)]) {
+            if (by) await page.mouse.wheel(0, by)
+            await page.waitForTimeout(40)
+            if (await isOnScreen(name)) return
+          }
+          throw new Error(`${size}: can't scroll to ${name}`)
+        }).toPass({ timeout: 8000 })
+      // With the keyboard.
+      const seen = new Set<string>()
+      for (let i = 0; i < buttons.length + 1; i += 1) {
+        await page.keyboard.press("Tab")
+        const name = await page.evaluate(
+          () => document.activeElement?.textContent?.trim() ?? "",
+        )
+        if (!buttons.includes(name)) continue
+        await expect.poll(() => isOnScreen(name), `${size}: ${name}`).toBe(true)
+        seen.add(name)
+      }
+      expect([...seen].sort(), size).toEqual([...buttons].sort())
+      expect(
+        await dialog(page).evaluate((d) => d.scrollWidth <= d.clientWidth),
+        `${size}: nothing is cut off on the right`,
+      ).toBe(true)
+    }
+  }
+  const all = ["Leave without saving", "Export backup", "Stay"]
+  for (const isKept of [false, true]) {
+    const drawing = await create(page, scene([box("box")]))
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await visit(page, drawing)
+    if (!isKept) await fillStorage(page)
+    const held: Route[] = []
+    let isOffline = false
+    await answerSaves(page, drawing, (route) =>
+      isOffline ? route.abort() : held.push(route),
+    )
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = "200%"
+    })
+    const label = isKept ? "kept" : "not kept"
+    await page.getByLabel("Drawing title").fill("Large text")
+    await page.getByRole("button", { name: "Back to drawings" }).click()
+    await expect(dialog(page)).toContainText("Still saving", { timeout: 8000 })
+    await reachable(`slow, ${label}`, all)
+    isOffline = true
+    await held[0].abort()
+    await expect(dialog(page)).toContainText(ASK)
+    await reachable(`failed, ${label}`, all)
+    await page.getByRole("button", { name: "Leave without" }).click()
+    await onDashboard(page)
   }
 })
 

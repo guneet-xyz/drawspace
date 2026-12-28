@@ -230,3 +230,28 @@ export function dismissCopy(copy: MaybeStored) {
     return false
   }
 }
+
+const discardedName = (drawingId: string) => `drawspace:discarded:${drawingId}`
+
+/**
+ * Fingerprints of saves that someone chose to leave without, but that may still
+ * arrive. In the session storage, which has room when the local storage is full.
+ */
+export function readDiscarded(drawingId: string): string[] {
+  try {
+    const raw = sessionStorage.getItem(discardedName(drawingId))
+    return raw ? raw.split(",") : []
+  } catch {
+    return []
+  }
+}
+
+export function storeDiscarded(drawingId: string, fingerprints: string[]) {
+  try {
+    if (fingerprints.length)
+      sessionStorage.setItem(discardedName(drawingId), fingerprints.join())
+    else sessionStorage.removeItem(discardedName(drawingId))
+  } catch {
+    /* only prevents a false conflict */
+  }
+}

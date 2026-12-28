@@ -247,20 +247,40 @@ function sameJson(a: unknown, b: unknown): boolean {
 
 type Drawing = { title: string; scene: Scene }
 
+const describeFiles = ({ scene }: Drawing) =>
+  Object.fromEntries(
+    Object.entries(scene.files).map(([key, file]) => [
+      key,
+      (file as FingerprintFile).dataURL,
+    ]),
+  )
+
+/** The same for copies that `isSameDrawing` finds the same. */
+export function fingerprintDrawing(drawing: Drawing): string {
+  const { elements, appState } = drawing.scene
+  const text = JSON.stringify(
+    [drawing.title.trim(), elements, appState, describeFiles(drawing)],
+    (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)),
+          )
+        : value,
+  )
+  return [5381, 52711]
+    .map((seed) => (hashString(seed, text) >>> 0).toString(36))
+    .join("-")
+}
+
 /**
  * Whether two copies of a drawing are the same. Tells a save that arrived
  * without us hearing back from someone else's change.
  */
 export function isSameDrawing(a: Drawing, b: Drawing): boolean {
-  const files = ({ scene }: Drawing) =>
-    Object.entries(scene.files).map(([key, file]) => [
-      key,
-      (file as FingerprintFile).dataURL,
-    ])
   return (
     a.title.trim() === b.title.trim() &&
     sameJson(a.scene.elements, b.scene.elements) &&
     sameJson(a.scene.appState, b.scene.appState) &&
-    sameJson(Object.fromEntries(files(a)), Object.fromEntries(files(b)))
+    sameJson(describeFiles(a), describeFiles(b))
   )
 }

@@ -4,6 +4,7 @@ import {
   buildRecoveryPayload,
   buildSavePayload,
   computeSceneFingerprint,
+  fingerprintDrawing,
   isSameDrawing,
   rememberOpenedScene,
 } from "../../src/lib/canvas-sync"
@@ -484,6 +485,7 @@ describe("isSameDrawing", () => {
       "Plan ",
     )
     expect(isSameDrawing(drawing(), stored)).toBe(true)
+    expect(fingerprintDrawing(drawing())).toBe(fingerprintDrawing(stored))
   })
 
   it.each([
