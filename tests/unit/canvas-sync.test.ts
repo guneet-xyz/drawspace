@@ -4,8 +4,13 @@ import {
   buildRecoveryPayload,
   buildSavePayload,
   computeSceneFingerprint,
+  rememberOpenedScene,
 } from "../../src/lib/canvas-sync"
-import { saveSchema, sceneSchema } from "../../src/lib/validation"
+import {
+  previewSchema,
+  saveSchema,
+  sceneSchema,
+} from "../../src/lib/validation"
 
 const BASE_APP_STATE = {
   viewBackgroundColor: "#ffffff",
@@ -238,6 +243,137 @@ describe("computeSceneFingerprint", () => {
     expect(withTwoA).not.toBe(withOne)
     expect(withTwoA).toBe(withTwoB)
     expect(withUpdatedLength).not.toBe(withOne)
+  })
+})
+
+describe("rememberOpenedScene", () => {
+  const box = {
+    id: "box",
+    type: "rectangle",
+    x: 0,
+    y: 0,
+    width: 100,
+    height: 50,
+    strokeColor: "#1e1e1e",
+    groupIds: [] as string[],
+    index: null as string | null,
+    version: 1,
+    versionNonce: 0,
+    updated: 1,
+    isDeleted: false,
+  }
+  const image = {
+    ...box,
+    id: "image",
+    type: "image",
+    fileId: "file-1",
+    status: "pending",
+  }
+  const open = () => ({
+    elements: [{ ...box }, { ...image }],
+    appState: { ...BASE_APP_STATE },
+    files: { "file-1": { ...SAMPLE_FILE } } as Record<
+      string,
+      Omit<typeof SAMPLE_FILE, "mimeType"> & { mimeType: string }
+    >,
+  })
+
+  it("ignores what loading and viewing change", () => {
+    const opened = open()
+    const isAsOpened = rememberOpenedScene(opened)
+    expect(isAsOpened(opened)).toBe(true)
+    expect(
+      isAsOpened({
+        elements: opened.elements.map((element, i) => ({
+          ...element,
+          index: `a${i}`,
+          version: 2,
+          versionNonce: 99 + i,
+          updated: 1700000000000,
+          ...(element.type === "image" && { status: "error" }),
+        })),
+        appState: {
+          ...opened.appState,
+          scrollX: 300,
+          zoom: { value: 2 },
+          selectedElementIds: { box: true },
+          theme: "dark",
+        } as typeof opened.appState,
+        files: { ...opened.files },
+      }),
+    ).toBe(true)
+
+    // Excalidraw rewrites SVG files inside the object it was given.
+    opened.files["file-1"].dataURL += "AAAA"
+    opened.files["file-1"].version += 1
+    expect(isAsOpened(opened)).toBe(true)
+  })
+
+  it("compares with what was opened even if elements are changed in place", () => {
+    const opened = open()
+    const isAsOpened = rememberOpenedScene(opened)
+    opened.elements[0].x = 1
+    expect(isAsOpened(opened)).toBe(false)
+  })
+
+  it("notices every kind of edit, including in the first change", () => {
+    const opened = open()
+    const isAsOpened = rememberOpenedScene(opened)
+    const [first, second] = opened.elements
+    const edits: Record<string, object> = {
+      add: { elements: [first, second, { ...box, id: "new" }] },
+      remove: { elements: [second] },
+      "mark as deleted": { elements: [{ ...first, isDeleted: true }, second] },
+      "delete everything": { elements: [] },
+      reorder: { elements: [second, first] },
+      move: { elements: [{ ...first, x: 0.5 }, second] },
+      resize: { elements: [{ ...first, width: 101 }, second] },
+      recolour: { elements: [{ ...first, strokeColor: "#e03131" }, second] },
+      group: { elements: [{ ...first, groupIds: ["g"] }, second] },
+      "add a field": { elements: [{ ...first, link: "https://a.b" }, second] },
+      "swap image": { elements: [first, { ...second, fileId: "file-2" }] },
+      background: {
+        appState: { ...opened.appState, viewBackgroundColor: "#000000" },
+      },
+      grid: { appState: { ...opened.appState, gridModeEnabled: true } },
+      "replace image data": {
+        files: { "file-1": { ...SAMPLE_FILE, dataURL: "data:image/png;AA" } },
+      },
+      "remove image data": { files: {} },
+    }
+    for (const [name, edit] of Object.entries(edits))
+      expect(isAsOpened({ ...opened, ...edit }), name).toBe(false)
+  })
+
+  it("notices image data that was missing when the drawing was opened", () => {
+    const opened = { ...open(), files: {} }
+    const isAsOpened = rememberOpenedScene(opened)
+    expect(isAsOpened(opened)).toBe(true)
+    expect(isAsOpened({ ...opened, files: { "file-1": SAMPLE_FILE } })).toBe(
+      false,
+    )
+  })
+})
+
+describe("previewSchema", () => {
+  it("has the same limits as a normal save and drops everything else", () => {
+    const thumbnail = "data:image/png;base64,aGVsbG8="
+    expect(
+      previewSchema.parse({ version: 1, thumbnail, title: "No", scene: {} }),
+    ).toEqual({ version: 1, thumbnail })
+    const tooLong = `data:image/png;base64,${"A".repeat(300000)}`
+    for (const invalid of [
+      { thumbnail },
+      { version: 0, thumbnail },
+      { version: 1 },
+      { version: 1, thumbnail: null },
+      { version: 1, thumbnail: "data:image/svg+xml;base64,aGVsbG8=" },
+      { version: 1, thumbnail: tooLong },
+    ])
+      expect(previewSchema.safeParse(invalid).success).toBe(false)
+    expect(
+      saveSchema.safeParse({ version: 1, thumbnail: tooLong }).success,
+    ).toBe(false)
   })
 })
 

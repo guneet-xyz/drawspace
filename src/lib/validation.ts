@@ -42,14 +42,18 @@ export const sceneSchema = z.object({
   appState: z.record(z.string(), z.json()),
   files: z.record(z.string(), binaryFileSchema),
 })
+const versionSchema = z.number().int().positive()
+const thumbnailSchema = z
+  .string()
+  .max(300000)
+  .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/)
 export const saveSchema = z.object({
-  version: z.number().int().positive(),
+  version: versionSchema,
   title: titleSchema.optional(),
   scene: sceneSchema.optional(),
-  thumbnail: z
-    .string()
-    .max(300000)
-    .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/)
-    .nullable()
-    .optional(),
+  thumbnail: thumbnailSchema.nullable().optional(),
+})
+export const previewSchema = z.object({
+  version: versionSchema,
+  thumbnail: thumbnailSchema,
 })

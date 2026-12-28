@@ -126,6 +126,75 @@ export function computeSceneFingerprint<
 }
 
 /**
+ * Element fields that loading a drawing can change on its own. Excalidraw
+ * renumbers `index`, and with it the version fields, when an index is missing;
+ * the order of the array is what counts. It sets `status` when an image can't be
+ * shown, and `lastCommittedPoint` is only used while drawing a line.
+ */
+const LOAD_ELEMENT_KEYS = new Set([
+  "version",
+  "versionNonce",
+  "updated",
+  "index",
+  "status",
+  "lastCommittedPoint",
+])
+
+type SceneContent = Pick<
+  SceneFingerprintInput,
+  "elements" | "appState" | "files"
+>
+
+function describeContent({ elements, appState }: SceneContent): string {
+  return JSON.stringify([
+    PERSISTENT_APP_STATE_KEYS.map((key) => appState[key] ?? null),
+    elements
+      .filter((element) => !element.isDeleted)
+      .map((element) =>
+        Object.entries(element)
+          .filter(
+            ([key, value]) =>
+              value !== undefined && !LOAD_ELEMENT_KEYS.has(key),
+          )
+          .sort(([a], [b]) => (a < b ? -1 : 1)),
+      ),
+  ])
+}
+
+/**
+ * Remembers what a drawing contains when it is opened, and returns a check for
+ * whether a later scene still contains the same. Unlike the fingerprint, it
+ * compares the content itself, so Excalidraw's changes while loading don't look
+ * like edits, and an edit made before its first change event still does.
+ *
+ * `opened` must be restored the way Excalidraw does it, before Excalidraw gets
+ * it, and hold the same file objects that Excalidraw is given.
+ */
+export function rememberOpenedScene(
+  opened: SceneContent,
+): (current: SceneContent) => boolean {
+  const content = describeContent(opened)
+  const openedFiles = new Map<string | undefined, FingerprintFile>()
+  for (const file of Object.values(opened.files)) {
+    if (file && !openedFiles.has(file.id)) openedFiles.set(file.id, file)
+  }
+  return (current) =>
+    current.elements.every((element) => {
+      const { fileId } = element as { fileId?: string | null }
+      if (element.isDeleted || !fileId) return true
+      const before = openedFiles.get(fileId)
+      const after = current.files[fileId]
+      // Excalidraw rewrites SVG images inside the object it was given, so the
+      // same object is always the same image.
+      return (
+        before === after ||
+        (before?.dataURL === after?.dataURL &&
+          before?.mimeType === after?.mimeType)
+      )
+    }) && describeContent(current) === content
+}
+
+/**
  * Wraps an already-serialized Excalidraw scene JSON string into the
  * `{ scene, title, version }` localStorage recovery format without parsing
  * and re-stringifying the scene payload.
