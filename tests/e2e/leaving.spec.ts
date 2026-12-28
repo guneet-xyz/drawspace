@@ -94,7 +94,11 @@ async function create(page: Page, content: Scene) {
 type Drawing = Awaited<ReturnType<typeof create>>
 
 async function stored(page: Page, { id }: Drawing) {
-  const drawing = await (await page.request.get(`/api/drawings/${id}`)).json()
+  // The server may be closing the connection that this request reuses.
+  const response = await page.request.get(`/api/drawings/${id}`, {
+    maxRetries: 2,
+  })
+  const drawing = await response.json()
   return {
     version: drawing.version as number,
     title: drawing.title as string,
