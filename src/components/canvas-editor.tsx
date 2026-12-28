@@ -60,6 +60,8 @@ import {
   readLocal,
   readOlderCopies,
   setAsideDraft,
+  storeCopy,
+  storeLocal,
 } from "@/lib/local-copies"
 import type { Scene } from "@/lib/types"
 import {
@@ -216,8 +218,10 @@ export default function CanvasEditor(props: EditorProps) {
   const sceneEdited = useRef(Boolean(initial.recovered))
   const sceneDirty = useRef(false)
   const recoveryPending = useRef(false)
-  const recoveryKey = useRef(key)
-  const storedDraft = useRef<string | null>(null)
+  const storedDraft = useRef<{ name: string; raw: string | null }>({
+    name: key,
+    raw: null,
+  })
   const persistedRecoveryRevision = useRef(initial.recovered ? 1 : 0)
   const currentVersion = useRef(props.version ?? 1)
   const revision = useRef(initial.recovered ? 1 : 0)
@@ -284,8 +288,11 @@ export default function CanvasEditor(props: EditorProps) {
         version: currentVersion.current,
       })
       try {
-        localStorage.setItem(recoveryKey.current, payload)
-        storedDraft.current = payload
+        if (storedDraft.current.name === key) {
+          storeLocal(key, payload)
+          storedDraft.current = { name: key, raw: payload }
+        } else
+          storedDraft.current = storeCopy(key, payload, storedDraft.current)
         recoveryPending.current = false
         persistedRecoveryRevision.current = targetRevision
       } catch {
@@ -296,7 +303,7 @@ export default function CanvasEditor(props: EditorProps) {
           )
       }
     },
-    [ensureSceneJson, mode, readOnly],
+    [ensureSceneJson, key, mode, readOnly],
   )
 
   const storeRecoverySafe = useCallback(() => {
@@ -392,7 +399,7 @@ export default function CanvasEditor(props: EditorProps) {
       if (conflict) {
         blocked.current = true
         // The next save from another tab would clear the shared draft.
-        recoveryKey.current = setAsideDraft(key, storedDraft.current)
+        storedDraft.current = setAsideDraft(key, storedDraft.current.raw)
       }
       if (mounted.current) {
         setStatus(conflict ? "conflict" : "error")

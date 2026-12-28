@@ -846,6 +846,176 @@ test("local copies nobody has dismissed are all kept", async ({
   await expect(notice).toBeVisible()
 })
 
+/** About 0.5 million characters as a local copy, and 0.8 million as a draft. */
+const large = () =>
+  scene(
+    Array.from({ length: 1300 }, (_, i) =>
+      box(`box-${i}`, {
+        x: (i % 40) * 30,
+        y: Math.floor(i / 40) * 30,
+        width: 25,
+        height: 25,
+      }),
+    ),
+  )
+
+/** Edits a drawing, leaves before it is saved, and expects to find the edit. */
+async function quickEdit(page: Page, id: string, title: string) {
+  await open(page, id)
+  await page.getByLabel("Drawing title").fill(title)
+  await page.locator('header a[href="/app"]').click()
+  await expect(page.locator("canvas.interactive")).toHaveCount(0)
+  await open(page, id)
+  await expect(page.getByLabel("Drawing title")).toHaveValue(title)
+  await expect
+    .poll(async () => (await stored(page, id)).title, { timeout: 20000 })
+    .toBe(title)
+}
+
+test("waiting copies never push out newer work", async ({ page }) => {
+  test.setTimeout(240000)
+  const { workspaceId } = await signUp(page)
+  const id = await create(page, workspaceId, "Conflicts", large())
+  const other = await create(page, workspaceId, "Other", large())
+  page.on("dialog", (dialog) => void dialog.accept())
+  for (let round = 1; round <= 8; round += 1) {
+    await test.step(`round ${round}`, async () => {
+      await open(page, id)
+      await conflict(page, id, `Copy ${round}`)
+      await page.reload()
+      await expect(page.getByText(OLDER_COPY)).toBeVisible({ timeout: 60000 })
+      const newest = [round - 2, round - 1, round].filter((n) => n > 0)
+      expect(await localCopies(page, id)).toEqual(
+        newest.map((n) => `Copy ${n}`),
+      )
+      await quickEdit(page, other, `Quick ${round}`)
+    })
+  }
+})
+
+test("many outdated tabs leave room for newer work", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(240000)
+  const { workspaceId } = await signUp(page)
+  const id = await create(page, workspaceId, "Tabs", large())
+  const other = await create(page, workspaceId, "Other", large())
+  const tabs: Page[] = []
+  for (let i = 0; i < 6; i += 1) {
+    const tab = await context.newPage()
+    tab.on("dialog", (dialog) => void dialog.accept())
+    await open(tab, id)
+    tabs.push(tab)
+  }
+  await page.waitForTimeout(QUIET_MS)
+  await page.request.patch(`/api/drawings/${id}`, {
+    headers,
+    data: { version: 1, title: "Newer" },
+  })
+  for (const [i, tab] of tabs.entries()) {
+    await tab.bringToFront()
+    await tab.getByLabel("Drawing title").fill(`Tab ${i}`)
+    await expect(tab.getByText("Another version was saved")).toBeVisible()
+  }
+  await page.bringToFront()
+  await page.goto("/app")
+  expect(await localCopies(page, id)).toEqual(["Tab 3", "Tab 4", "Tab 5"])
+  // The latest work counts, not the tab that was first.
+  await tabs[3].bringToFront()
+  await tabs[3].getByLabel("Drawing title").fill("Tab 3, edited")
+  await tabs[0].bringToFront()
+  await tabs[0].getByLabel("Drawing title").fill("Tab 0, edited")
+  await expect
+    .poll(() => localCopies(page, id))
+    .toEqual(["Tab 0, edited", "Tab 3, edited", "Tab 5"])
+  await page.bringToFront()
+  await quickEdit(page, other, "Quick")
+})
+
+test("full storage gives up the oldest copies, but never the newest", async ({
+  page,
+}) => {
+  test.setTimeout(120000)
+  const { workspaceId } = await signUp(page)
+  const id = await create(page, workspaceId, "Edited", scene([box("box")]))
+  page.on("dialog", (dialog) => void dialog.accept())
+  await page.goto("/app")
+  const copy = (title: string) =>
+    JSON.stringify({
+      scene: scene([box("box", { link: "x".repeat(20000) })]),
+      title,
+      version: 1,
+    })
+  const entries = {
+    "drawspace:recovery:a:stale": copy("Oldest"),
+    "drawspace:recovery:b:stale:20:x": copy("Second"),
+    "drawspace:recovery:a:stale:30:x": copy("Newest of A"),
+    "drawspace:recovery:b:stale:40:x": copy("Newest of B"),
+    "drawspace:recovery:c:stale:10:x": copy("Only one of C"),
+    "drawspace:recovery:d": copy("A draft"),
+    "drawspace:recovery:e:stale:10:x": "unreadable",
+    "drawspace:recovery:e:stale:20:x": copy("Newest of E"),
+    "another-app:stale:1": copy("Not ours"),
+  }
+  /** Stores these and leaves no room at all. Returns what disappears later. */
+  const fill = () =>
+    page.evaluate((all) => {
+      for (const [name, value] of Object.entries(all))
+        localStorage.setItem(name, value)
+      let size = 2 ** 22
+      for (let i = 0; size > 0; i += 1)
+        try {
+          localStorage.setItem(`filler-${i}`, "x".repeat(size))
+        } catch {
+          size = Math.floor(size / 2)
+        }
+    }, entries)
+  const missing = () =>
+    page.evaluate(
+      (names) => names.filter((name) => localStorage.getItem(name) === null),
+      Object.keys(entries),
+    )
+
+  await open(page, id)
+  await fill()
+  await page.getByLabel("Drawing title").fill("Quick")
+  await page.locator('header a[href="/app"]').click()
+  await expect(page.locator("canvas.interactive")).toHaveCount(0)
+  expect(await localCopies(page, id)).toEqual(["Quick"])
+  // One was enough.
+  expect(await missing()).toEqual(["drawspace:recovery:a:stale"])
+  await open(page, id)
+  await expect.poll(async () => (await stored(page, id)).title).toBe("Quick")
+
+  // The same for a copy that is set aside, in what is full again.
+  await expect(page.getByRole("status")).toContainText("All changes saved")
+  await page.evaluate(() => localStorage.clear())
+  await fill()
+  await conflict(page, id, "Mine")
+  expect(await localCopies(page, id)).toEqual(["Mine"])
+  expect(await missing()).toEqual(["drawspace:recovery:a:stale"])
+
+  // Nothing that is left may go, even if the edit doesn't fit.
+  await page.evaluate(() => {
+    localStorage.removeItem("drawspace:recovery:b:stale:20:x")
+    let size = 2 ** 15
+    for (let i = 0; size > 0; i += 1)
+      try {
+        localStorage.setItem(`more-${i}`, "x".repeat(size))
+      } catch {
+        size = Math.floor(size / 2)
+      }
+  })
+  await page.getByLabel("Drawing title").fill("Mine, and longer")
+  await page.waitForTimeout(QUIET_MS)
+  expect(await localCopies(page, id)).toEqual(["Mine"])
+  expect(await missing()).toEqual([
+    "drawspace:recovery:a:stale",
+    "drawspace:recovery:b:stale:20:x",
+  ])
+})
+
 test("a preview request that never gets an answer keeps nobody waiting", async ({
   page,
   context,
