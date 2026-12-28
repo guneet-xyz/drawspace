@@ -29,6 +29,7 @@ import {
   idSchema,
   nameSchema,
   passwordSchema,
+  previewSchema,
   roleSchema,
   saveSchema,
   sceneSchema,
@@ -498,6 +499,18 @@ async function handle(
           await tx`DELETE FROM drawings WHERE id = ${id}`
         })
         return ok()
+      }
+      if (action === "preview" && method === "POST") {
+        const data = previewSchema.parse(await body(req))
+        const saved = await withDrawing(id, user.id, async (tx, role) => {
+          if (!canEdit(role)) deny()
+          // Not an edit, so the version and edited time stay. Only fills in a
+          // missing preview, and only if it shows the current version.
+          const [updated] =
+            await tx`UPDATE drawings SET thumbnail = ${data.thumbnail} WHERE id = ${id} AND version = ${data.version} AND thumbnail IS NULL RETURNING id`
+          return Boolean(updated)
+        })
+        return ok({ saved })
       }
       if (action === "duplicate" && method === "POST") {
         const result = await withDrawing(id, user.id, async (tx, role) => {

@@ -26,6 +26,7 @@ export default async function DrawingPage({
       title={drawing.title}
       scene={drawing.scene}
       version={drawing.version}
+      hasPreview={drawing.thumbnail !== null}
       readOnly={!canEdit(drawing.role)}
     />
   )

@@ -418,12 +418,13 @@ test("switching theme never saves or changes a drawing, and previews and exports
   await page.goto(`/app/drawings/${id}`)
   const editor = page.locator(".canvas-shell .excalidraw").first()
   await expect(editor).toBeVisible({ timeout: 60000 })
-  // Opening a drawing that has content saves it once; let that finish first.
+  // Opening a drawing without a preview adds one; let that finish first.
   await expect
     .poll(async () => (await stored()).thumbnail, { timeout: 30000 })
     .toBeTruthy()
   await expect(page.getByRole("status")).toContainText("All changes saved")
   const before = await stored()
+  expect(before.version).toBe(1)
 
   const writes: string[] = []
   page.on("request", (request) => {
@@ -534,6 +535,7 @@ test("switching theme never saves or changes a drawing, and previews and exports
     .poll(async () => (await stored()).title, { timeout: 30000 })
     .toBe("Renamed in the dark")
   const after = await stored()
-  expect(after.scene).toEqual(before.scene)
+  // Excalidraw fills in the fields that this drawing was created without.
+  expect(after.scene).toMatchObject(before.scene)
   expect(await cornerPixel(page, after.thumbnail)).toEqual([255, 255, 255, 255])
 })

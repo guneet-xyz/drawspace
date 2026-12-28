@@ -53,6 +53,7 @@ import {
   buildSavePayload,
   computeSceneFingerprint,
   RECOVERY_DEBOUNCE_MS,
+  rememberOpenedScene,
 } from "@/lib/canvas-sync"
 import type { Scene } from "@/lib/types"
 import {
@@ -82,6 +83,7 @@ export type EditorProps = {
   title?: string
   scene?: Scene
   version?: number
+  hasPreview?: boolean
   readOnly?: boolean
 }
 type Status = "saved" | "unsaved" | "saving" | "error" | "conflict"
@@ -104,6 +106,34 @@ function readLocal(key: string): LocalDrawing | null {
       title: data.title,
       version: Number(data.version) || 1,
     }
+  } catch {
+    return null
+  }
+}
+
+/** Returns null if there is nothing to show or the preview can't be made. */
+async function renderPreview(editor: ExcalidrawImperativeAPI | null) {
+  if (!editor?.getSceneElements().length) return null
+  try {
+    const blob = await exportToBlob({
+      elements: editor.getSceneElements(),
+      appState: {
+        ...editor.getAppState(),
+        exportBackground: true,
+        // Everyone in the workspace sees this preview, so keep it light
+        // even after someone used Excalidraw's dark export option.
+        exportWithDarkMode: false,
+      },
+      files: editor.getFiles(),
+      maxWidthOrHeight: 480,
+    })
+    const preview = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader()
+      reader.onload = () => resolve(reader.result as string)
+      reader.onerror = reject
+      reader.readAsDataURL(blob)
+    })
+    return preview.length > 300000 ? null : preview
   } catch {
     return null
   }
@@ -140,6 +170,7 @@ export default function CanvasEditor(props: EditorProps) {
     drawingId,
     workspaceId,
     workspaceName,
+    hasPreview = false,
     readOnly = false,
   } = props
   const router = useRouter()
@@ -172,6 +203,14 @@ export default function CanvasEditor(props: EditorProps) {
     ...restore(initial.scene as ExcalidrawInitialDataState, null, null),
     scrollToContent: true,
   }))
+  const [isAsOpened] = useState(() =>
+    readOnly || mode === "shared"
+      ? null
+      : rememberOpenedScene(
+          // Excalidraw does the same to the initial data.
+          restore(initialData, null, null, { repairBindings: true }),
+        ),
+  )
   const [title, setTitle] = useState(initial.title)
   const [status, setStatus] = useState<Status>(
     initial.recovered ? "unsaved" : "saved",
@@ -191,6 +230,7 @@ export default function CanvasEditor(props: EditorProps) {
   const latestSceneJson = useRef<string | null>(null)
   const lastFingerprint = useRef<string | null>(null)
   const lastSerializedFingerprint = useRef<string | null>(null)
+  const sceneEdited = useRef(Boolean(initial.recovered))
   const sceneDirty = useRef(false)
   const recoveryPending = useRef(false)
   const persistedRecoveryRevision = useRef(initial.recovered ? 1 : 0)
@@ -201,8 +241,11 @@ export default function CanvasEditor(props: EditorProps) {
   const blocked = useRef(false)
   const recoveryTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const previewTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const preview = useRef<Promise<void> | null>(null)
   const flush = useRef<() => Promise<void>>(async () => {})
   const flushRecoveryRef = useRef<() => void>(() => {})
+  const forgetCachedPages = useRef<() => void>(() => {})
   const mounted = useRef(true)
 
   const ensureSceneJson = useCallback((): string => {
@@ -324,33 +367,8 @@ export default function CanvasEditor(props: EditorProps) {
         ) {
           storeRecovery({ force: true, title: titleSnapshot, sceneJson })
         }
-        let thumbnail: string | null = null
-        const editor = canvas.current
-        if (editor && editor.getSceneElements().length) {
-          try {
-            const blob = await exportToBlob({
-              elements: editor.getSceneElements(),
-              appState: {
-                ...editor.getAppState(),
-                exportBackground: true,
-                // Everyone in the workspace sees this preview, so keep it light
-                // even after someone used Excalidraw's dark export option.
-                exportWithDarkMode: false,
-              },
-              files: editor.getFiles(),
-              maxWidthOrHeight: 480,
-            })
-            thumbnail = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader()
-              reader.onload = () => resolve(reader.result as string)
-              reader.onerror = reject
-              reader.readAsDataURL(blob)
-            })
-            if (thumbnail.length > 300000) thumbnail = null
-          } catch {
-            /* A failed preview must not prevent saving the actual drawing. */
-          }
-        }
+        // A failed preview must not prevent saving the actual drawing.
+        const thumbnail = await renderPreview(canvas.current)
         const result = await api<{ version: number }>(
           `/drawings/${drawingId}`,
           {
@@ -364,6 +382,7 @@ export default function CanvasEditor(props: EditorProps) {
           },
         )
         currentVersion.current = result.version
+        if (!mounted.current) forgetCachedPages.current()
       }
       savedRevision.current = capturedRevision
       if (revision.current === capturedRevision) {
@@ -411,10 +430,35 @@ export default function CanvasEditor(props: EditorProps) {
     storeRecoverySafe,
   ])
 
+  /** Adds a missing preview without counting as an edit. Runs once at most. */
+  const savePreview = useCallback(async () => {
+    // Saving an edit already includes a preview.
+    const unedited = () => revision.current === 0
+    if (mode !== "saved" || readOnly || hasPreview || !unedited()) return
+    preview.current ??= (async () => {
+      const thumbnail = await renderPreview(canvas.current)
+      if (!thumbnail || !unedited()) return
+      try {
+        await api(`/drawings/${drawingId}/preview`, {
+          method: "POST",
+          body: json({ version: currentVersion.current, thumbnail }),
+        })
+      } catch {
+        /* The next visit tries again. */
+      }
+    })()
+    await preview.current
+  }, [drawingId, hasPreview, mode, readOnly])
+
   useEffect(() => {
     flush.current = save
     flushRecoveryRef.current = storeRecoverySafe
-  }, [save, storeRecoverySafe])
+    // Without this, the browser's Back button would show this drawing the way
+    // it was before the edits saved here.
+    forgetCachedPages.current = () => {
+      if (currentVersion.current !== (props.version ?? 1)) router.refresh()
+    }
+  }, [props.version, router, save, storeRecoverySafe])
   useEffect(() => {
     mounted.current = true
     if (initial.recovered) {
@@ -446,7 +490,12 @@ export default function CanvasEditor(props: EditorProps) {
         clearTimeout(timer.current)
         timer.current = null
       }
+      if (previewTimer.current) {
+        clearTimeout(previewTimer.current)
+        previewTimer.current = null
+      }
       flushRecoveryRef.current()
+      forgetCachedPages.current()
       window.removeEventListener("beforeunload", beforeUnload)
       document.removeEventListener("visibilitychange", visibility)
     }
@@ -481,14 +530,18 @@ export default function CanvasEditor(props: EditorProps) {
       sceneVersion: getSceneVersion(elements),
     })
     if (fingerprint === lastFingerprint.current) return
-    const first = lastFingerprint.current === null
     lastFingerprint.current = fingerprint
     liveScene.current = { elements, appState, files }
-    // Persist restored templates once so they also receive a dashboard thumbnail.
-    if (!first || initial.recovered || elements.length > 0) {
-      sceneDirty.current = true
-      dirty()
+    if (!sceneEdited.current && isAsOpened?.(liveScene.current)) {
+      previewTimer.current ??= setTimeout(
+        () => void savePreview(),
+        AUTOSAVE_DEBOUNCE_MS,
+      )
+      return
     }
+    sceneEdited.current = true
+    sceneDirty.current = true
+    dirty()
   }
   function updateTitle(value: string) {
     setTitle(value)
@@ -550,6 +603,8 @@ export default function CanvasEditor(props: EditorProps) {
     }
   }
   async function leave() {
+    // First, so that an edit made in the meantime is still saved below.
+    await savePreview()
     storeRecoverySafe()
     await save()
     if (
