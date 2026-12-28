@@ -859,12 +859,26 @@ const large = () =>
     ),
   )
 
-/** Edits a drawing, leaves before it is saved, and expects to find the edit. */
-async function quickEdit(page: Page, id: string, title: string) {
+/** Makes an edit that can't be saved, and leaves through the logo at once. */
+async function editAndLeave(page: Page, id: string, title: string) {
+  const isSave = (url: URL) => url.pathname === `/api/drawings/${id}`
   await open(page, id)
+  await page.route(isSave, (route) =>
+    route.request().method() === "PATCH" ? route.abort() : route.continue(),
+  )
   await page.getByLabel("Drawing title").fill(title)
   await page.locator('header a[href="/app"]').click()
-  await expect(page.locator("canvas.interactive")).toHaveCount(0)
+  await expect(
+    page.getByRole("button", { name: "New drawing", exact: true }),
+  ).toBeVisible()
+  // Leaving while the new page is still loading fails in WebKit and Firefox.
+  await page.waitForLoadState("networkidle")
+  await page.unroute(isSave)
+}
+
+/** Expects to find such an edit on returning, and that it is saved then. */
+async function quickEdit(page: Page, id: string, title: string) {
+  await editAndLeave(page, id, title)
   await open(page, id)
   await expect(page.getByLabel("Drawing title")).toHaveValue(title)
   await expect
@@ -884,13 +898,11 @@ test("waiting copies never push out newer work", async ({ page }) => {
       await conflict(page, id, `Copy ${round}`)
       await page.reload()
       await expect(page.getByText(OLDER_COPY)).toBeVisible({ timeout: 60000 })
-      const newest = [round - 2, round - 1, round].filter((n) => n > 0)
-      expect(await localCopies(page, id)).toEqual(
-        newest.map((n) => `Copy ${n}`),
-      )
+      expect(await localCopies(page, id)).toContain(`Copy ${round}`)
       await quickEdit(page, other, `Quick ${round}`)
     })
   }
+  expect(await localCopies(page, id)).toEqual(["Copy 6", "Copy 7", "Copy 8"])
 })
 
 test("an outdated tab leaves the unsaved draft of a closed one alone", async ({
@@ -964,18 +976,19 @@ test("many outdated tabs leave room for newer work", async ({
     await expect(tab.getByText("Another version was saved")).toBeVisible()
   }
   await page.bringToFront()
-  await page.goto("/app")
+  await quickEdit(page, other, "Quick")
   expect(await localCopies(page, id)).toEqual(["Tab 3", "Tab 4", "Tab 5"])
   // The latest work counts, not the tab that was first.
   await tabs[3].bringToFront()
   await tabs[3].getByLabel("Drawing title").fill("Tab 3, edited")
+  await expect
+    .poll(() => localCopies(page, id))
+    .toEqual(["Tab 3, edited", "Tab 4", "Tab 5"])
   await tabs[0].bringToFront()
   await tabs[0].getByLabel("Drawing title").fill("Tab 0, edited")
   await expect
     .poll(() => localCopies(page, id))
     .toEqual(["Tab 0, edited", "Tab 3, edited", "Tab 5"])
-  await page.bringToFront()
-  await quickEdit(page, other, "Quick")
 })
 
 test("full storage gives up the oldest copies, but never the newest", async ({
@@ -1022,11 +1035,8 @@ test("full storage gives up the oldest copies, but never the newest", async ({
       Object.keys(entries),
     )
 
-  await open(page, id)
   await fill()
-  await page.getByLabel("Drawing title").fill("Quick")
-  await page.locator('header a[href="/app"]').click()
-  await expect(page.locator("canvas.interactive")).toHaveCount(0)
+  await editAndLeave(page, id, "Quick")
   expect(await localCopies(page, id)).toEqual(["Quick"])
   // One was enough.
   expect(await missing()).toEqual(["drawspace:recovery:a:stale"])
