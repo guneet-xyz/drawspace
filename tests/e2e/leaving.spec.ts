@@ -8,6 +8,9 @@ import {
 
 const origin = process.env.E2E_BASE_URL || "http://localhost:3000"
 const headers = { Origin: origin }
+// Playwright reuses a connection until the server closes it after 6 seconds
+// without requests, and fails if both happen at the same moment.
+const RETRY = { maxRetries: 2 }
 const ASK = "Your latest changes are not saved"
 const OLDER_COPY = "An older unsaved local copy is available"
 
@@ -121,6 +124,7 @@ async function create(page: Page, content: Scene) {
   const created = await page.request.post("/api/drawings", {
     headers,
     data: { workspaceId: await signIn(page), title, scene: content },
+    ...RETRY,
   })
   expect(created.status()).toBe(201)
   return { id: (await created.json()).id as string, title }
@@ -128,10 +132,7 @@ async function create(page: Page, content: Scene) {
 type Drawing = Awaited<ReturnType<typeof create>>
 
 async function stored(page: Page, { id }: Drawing) {
-  // The server may be closing the connection that this request reuses.
-  const response = await page.request.get(`/api/drawings/${id}`, {
-    maxRetries: 2,
-  })
+  const response = await page.request.get(`/api/drawings/${id}`, RETRY)
   const drawing = await response.json()
   return {
     version: drawing.version as number,
