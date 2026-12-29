@@ -601,12 +601,33 @@ test("a slow save still arrives after leaving", async ({ page: firstPage }) => {
         message: label,
         timeout: 20000,
       })
-      .toBe(edits === "two edits" ? 3 : 2)
+      .toBe(2)
     expect(await stored(page, drawing), label).toMatchObject({
       moved: true,
-      title: `${edits === "two edits" ? "Second " : ""}${drawing.title}`,
+      title: drawing.title,
     })
-    expect(sent, label).toBe(edits === "two edits" ? 2 : 1)
+    // It is only said for as long as it is true.
+    await expect(page.getByText("is still being saved")).toHaveCount(0, {
+      timeout: 1500,
+    })
+    if (edits === "two edits") {
+      // Nothing new is sent after leaving. The later edit is kept here instead.
+      await expect(page.getByText("is not saved yet")).toBeVisible()
+      await page.waitForTimeout(1500)
+      expect(sent, label).toBe(1)
+      await page.unrouteAll({ behavior: "ignoreErrors" })
+      await openAgain(page, drawing)
+      await expect(page.getByText("is not saved yet")).toHaveCount(0)
+      await expect(page.getByLabel("Drawing title")).toHaveValue(
+        `Second ${drawing.title}`,
+      )
+      await expect(page.getByText(OLDER_COPY)).toHaveCount(0)
+      await expect
+        .poll(() => stored(page, drawing), { message: label })
+        .toEqual({ version: 3, title: `Second ${drawing.title}`, moved: true })
+      return
+    }
+    expect(sent, label).toBe(1)
     const preview = await page.request.get(
       `/api/drawings/${drawing.id}/thumbnail`,
       RETRY,
@@ -622,6 +643,230 @@ test("a slow save still arrives after leaving", async ({ page: firstPage }) => {
       )
       .toBe(0)
   })
+})
+
+test("nobody who signs in next sends or sees what was left behind", async ({
+  page: firstPage,
+}) => {
+  const workspaceId = await signIn(firstPage)
+  const register = async (name: string) => {
+    const email = `${name}-${Date.now()}@example.com`
+    const context = await firstPage.context().browser()!.newContext()
+    const registered = await context.request.post("/api/auth/register", {
+      headers,
+      data: { name, email, password: "testing-a-strong-password" },
+    })
+    expect(registered.status()).toBe(201)
+    await context.close()
+    return email
+  }
+  const owner = await register("owner")
+  const colleague = await register("colleague")
+  const stranger = await register("stranger")
+  for (const email of [owner, colleague]) {
+    const added = await firstPage.request.post(
+      `/api/workspaces/${workspaceId}/members`,
+      { headers, data: { email, role: "editor" } },
+    )
+    expect(added.status()).toBe(201)
+  }
+  const login = async (page: Page, email: string) => {
+    await page.waitForURL("**/login")
+    await page.locator('input[name="email"]').fill(email)
+    await page
+      .locator('input[name="password"]')
+      .fill("testing-a-strong-password")
+    await page.keyboard.press("Enter")
+    await page.waitForURL("**/app")
+  }
+  const signOut = async (page: Page) => {
+    await page.getByRole("button", { name: /@example.com/ }).click()
+    await page.getByRole("menuitem", { name: "Sign out" }).click()
+    await page.waitForURL((url) => !url.pathname.startsWith("/app"))
+  }
+  const cases = [
+    { next: colleague, tab: "this tab" },
+    { next: stranger, tab: "this tab" },
+    { next: colleague, tab: "another tab" },
+  ]
+  await sideBySide(firstPage, cases, async (page, { next, tab }) => {
+    const label = `${next}, ${tab}`
+    const drawing = await create(firstPage, scene([box("box")]))
+    await page.context().clearCookies()
+    await page.goto("/login")
+    await login(page, owner)
+    await page.goto(`/app?w=${workspaceId}`)
+    await openAgain(page, drawing)
+    await select(page)
+    const sent = await holdFirstSave(page, drawing)
+    await edit(page)
+    await expect.poll(() => sent.length).toBe(1)
+    await logo(page)
+    await onDashboard(page)
+    await expect.soft(page.getByText(drawing.title)).not.toHaveCount(0)
+    await expect(page.getByText("is still being saved")).toBeVisible()
+    const on = tab === "this tab" ? page : await page.context().newPage()
+    if (on !== page) await on.goto("/app")
+    await signOut(on)
+    await expect
+      .soft(page.getByText("is still being saved"), label)
+      .toHaveCount(0, { timeout: 2000 })
+    await on.getByRole("link", { name: "Sign in" }).click()
+    await login(on, next)
+    // What the server says, because its session ended before it got everything.
+    await sent[0].fulfill({ status: 401, json: { error: "Please sign in." } })
+    await page.waitForTimeout(2500)
+    expect.soft(sent.length, label).toBe(1)
+    expect.soft(await stored(firstPage, drawing), label).toMatchObject({
+      version: 1,
+      moved: false,
+    })
+    await expect(page.getByText(/not saved|still being saved/)).toHaveCount(0)
+    if (next === stranger)
+      await expect(page.getByText(drawing.title)).toHaveCount(0)
+  })
+})
+
+test("an older copy never replaces an edit made while leaving", async ({
+  page: firstPage,
+}) => {
+  const cases = ["fails while leaving", "arrives later", "fails later"]
+  await sideBySide(firstPage, cases, async (page, end) => {
+    const drawing = await create(page, scene([box("box")]))
+    const sent: Route[] = []
+    let isLoading = Promise.resolve()
+    await page.route(/\/app(\?|$)/, async (route) => {
+      if (route.request().headers()["next-router-prefetch"])
+        return route.abort()
+      await isLoading
+      await route.continue().catch(() => {})
+    })
+    // Not from the dashboard, which would then be shown again without loading.
+    await page.goto(`/app/drawings/${drawing.id}`)
+    await ready(page)
+    await select(page)
+    await answerSaves(page, drawing, (route) =>
+      sent.length < (end === "fails while leaving" ? 2 : 1)
+        ? sent.push(route)
+        : route.continue(),
+    )
+    const fail = (route: Route) =>
+      route.fulfill({ status: 503, json: { error: "Try again." } })
+    await edit(page)
+    await expect.poll(() => sent.length).toBe(1)
+    await fillStorage(page)
+    let show = () => {}
+    isLoading = new Promise((resolve) => (show = resolve))
+    await logo(page)
+    await expect(dialog(page)).toBeVisible()
+    await expect(dialog(page)).toHaveCount(0, { timeout: 15000 })
+    // Longer than the copy of the first edit, so there is no room for it.
+    const second = `Second ${"x".repeat(140)}`
+    await page.getByLabel("Drawing title").fill(second)
+    if (end === "fails while leaving") {
+      await fail(sent[0])
+      await expect.poll(() => sent.length).toBe(2)
+    }
+    show()
+    await onDashboard(page)
+    await openAgain(page, drawing)
+    if (end === "fails while leaving") {
+      await sent[1].continue()
+      await expect
+        .poll(async () => (await stored(page, drawing)).title)
+        .toBe(second)
+      await page.waitForTimeout(4000)
+      expect(await stored(page, drawing)).toEqual({
+        version: 2,
+        title: second,
+        moved: true,
+      })
+      return
+    }
+    // Here the second edit was never sent, so at least that is said.
+    if (end === "arrives later") await sent[0].continue()
+    else await fail(sent[0])
+    const lost = page.getByText("was not saved")
+    await expect(lost).toBeVisible()
+    await page.waitForTimeout(3000)
+    await expect(lost).toBeVisible()
+    await page.getByLabel("Drawing title").fill("Third")
+    await expect(lost).toHaveCount(0, { timeout: 5000 })
+    expect(await stored(page, drawing)).toMatchObject({
+      title: "Third",
+      moved: true,
+    })
+  })
+})
+
+test("a deleted drawing is not mentioned any more", async ({ page }) => {
+  const drawing = await create(page, scene([box("box")]))
+  await visit(page, drawing)
+  await select(page)
+  const sent = await holdFirstSave(page, drawing)
+  await edit(page)
+  await logo(page)
+  await onDashboard(page)
+  const message = page.getByText(/is still being saved|was not saved/)
+  await expect(message).toBeVisible()
+  await page
+    .getByRole("button", { name: `Options for ${drawing.title}` })
+    .click()
+  await page.getByRole("menuitem", { name: "Delete drawing" }).click()
+  await page
+    .getByRole("button", { name: /^Delete/ })
+    .last()
+    .click()
+  await expect(page.getByText("Drawing deleted")).toBeVisible()
+  await expect.soft(message).toHaveCount(0, { timeout: 1500 })
+  await sent[0].continue()
+  await page.waitForTimeout(1500)
+  await expect(message).toHaveCount(0)
+})
+
+test("leaving a large drawing shows something before the page freezes", async ({
+  page,
+}) => {
+  const drawing = await create(page, strokes(1500))
+  for (const [name, leave] of Object.entries({ logo, back, arrow })) {
+    await visit(page, drawing)
+    await page.evaluate(() => {
+      const seen = { before: "", isPainted: false, first: "" }
+      Object.assign(window, { seen_: seen })
+      const header = () => document.querySelector("header")!.innerHTML
+      const look = () => {
+        if (seen.before && header() !== seen.before)
+          setTimeout(() => (seen.isPainted = true))
+        requestAnimationFrame(look)
+      }
+      look()
+      const start = () => (seen.before ||= header())
+      window.addEventListener("click", start, true)
+      window.addEventListener("popstate", start, true)
+      const back = history.back.bind(history)
+      history.back = () => {
+        start()
+        back()
+      }
+      // Writing the copy comes right after the first part of the heavy work.
+      const setItem = Storage.prototype.setItem
+      Storage.prototype.setItem = function (key, value) {
+        if (seen.before && key.includes("recovery"))
+          seen.first ||= seen.isPainted ? "shown" : "frozen"
+        return setItem.call(this, key, value)
+      }
+    })
+    const title = `Large ${name}`
+    await page.getByLabel("Drawing title").fill(title)
+    await leave(page)
+    await onDashboard(page)
+    const first = await page.evaluate(
+      () => (window as unknown as { seen_: { first: string } }).seen_.first,
+    )
+    expect(first, name).toBe("shown")
+    drawing.title = title
+    expect((await stored(page, drawing)).title).toBe(title)
+  }
 })
 
 test("opening a drawing again while it is still being saved loses nothing", async ({
