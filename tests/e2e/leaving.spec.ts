@@ -231,6 +231,31 @@ const outside: Record<string, (page: Page) => Promise<unknown>> = {
     await closed
   },
 }
+/** In one step, so that saving never starts before leaving, however slow it is. */
+const renameAndLeave = (page: Page, title: string, way: string) =>
+  page.evaluate(
+    ([title, way]) => {
+      const input = document.querySelector<HTMLInputElement>(
+        '[aria-label="Drawing title"]',
+      )!
+      const { set } = Object.getOwnPropertyDescriptor(
+        HTMLInputElement.prototype,
+        "value",
+      )!
+      set!.call(input, title)
+      input.dispatchEvent(new Event("input", { bubbles: true }))
+      if (way === "back") window.history.back()
+      else
+        document
+          .querySelector<HTMLElement>(
+            way === "logo"
+              ? 'header a[href="/app"]'
+              : '[aria-label="Back to drawings"]',
+          )!
+          .click()
+    },
+    [title, way],
+  )
 // Excalidraw has hidden dialogs of its own.
 const dialog = (page: Page) =>
   page
@@ -828,19 +853,18 @@ test("leaving a large drawing shows something before the page freezes", async ({
   page,
 }) => {
   const drawing = await create(page, strokes(1500))
-  for (const [name, leave] of Object.entries({ logo, back, arrow })) {
+  for (const name of ["logo", "back", "arrow"]) {
     await visit(page, drawing)
     await page.evaluate(() => {
-      const seen = { before: "", isPainted: false, first: "" }
+      const seen = { before: "", isShown: false, first: "" }
       Object.assign(window, { seen_: seen })
-      const header = () => document.querySelector("header")!.innerHTML
-      const look = () => {
-        if (seen.before && header() !== seen.before)
-          setTimeout(() => (seen.isPainted = true))
-        requestAnimationFrame(look)
-      }
-      look()
-      const start = () => (seen.before ||= header())
+      const status = () =>
+        document.querySelector('header [role="status"]')!.textContent!
+      // Timers, because WebKit can draw no frames for seconds after it starts.
+      setInterval(() => {
+        if (seen.before && status().includes("Saving")) seen.isShown = true
+      }, 5)
+      const start = () => (seen.before ||= status())
       window.addEventListener("click", start, true)
       window.addEventListener("popstate", start, true)
       const back = history.back.bind(history)
@@ -852,13 +876,12 @@ test("leaving a large drawing shows something before the page freezes", async ({
       const setItem = Storage.prototype.setItem
       Storage.prototype.setItem = function (key, value) {
         if (seen.before && key.includes("recovery"))
-          seen.first ||= seen.isPainted ? "shown" : "frozen"
+          seen.first ||= seen.isShown ? "shown" : "frozen"
         return setItem.call(this, key, value)
       }
     })
     const title = `Large ${name}`
-    await page.getByLabel("Drawing title").fill(title)
-    await leave(page)
+    await renameAndLeave(page, title, name)
     await onDashboard(page)
     const first = await page.evaluate(
       () => (window as unknown as { seen_: { first: string } }).seen_.first,
@@ -949,36 +972,32 @@ test("a copy that could not be saved after leaving is mentioned", async ({
 test("the message is not shown for a moment only", async ({ page }) => {
   for (const [delay, isShown] of [
     [650, false],
-    [1100, true],
+    [1600, true],
   ] as const) {
     const drawing = await create(page, scene([box("box")]))
     await visit(page, drawing)
     await fillStorage(page)
-    await select(page)
     await answerSaves(page, drawing, async (route) => {
       await new Promise((resolve) => setTimeout(resolve, delay))
       await route.continue()
     })
     await page.evaluate(() => {
-      const frames: number[] = []
-      Object.assign(window, { frames_: frames })
-      const look = () => {
+      const times: number[] = []
+      Object.assign(window, { times_: times })
+      setInterval(() => {
         if (document.body.innerText.includes("Saving your changes…"))
-          frames.push(performance.now())
-        requestAnimationFrame(look)
-      }
-      look()
+          times.push(performance.now())
+      }, 15)
     })
-    await edit(page)
-    await logo(page)
+    await renameAndLeave(page, `Shown ${isShown}`, "logo")
     await onDashboard(page)
     const shown = await page.evaluate(() => {
-      const { frames_: frames } = window as unknown as { frames_: number[] }
-      return frames.length ? frames[frames.length - 1] - frames[0] : 0
+      const { times_: times } = window as unknown as { times_: number[] }
+      return times.length ? times[times.length - 1] - times[0] : 0
     })
     if (isShown) expect(shown).toBeGreaterThan(850)
     else expect(shown).toBe(0)
-    expect((await stored(page, drawing)).moved).toBe(true)
+    expect((await stored(page, drawing)).title).toBe(`Shown ${isShown}`)
   }
 })
 

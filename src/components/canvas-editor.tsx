@@ -41,6 +41,7 @@ import {
   useState,
   type MouseEvent,
 } from "react"
+import { flushSync } from "react-dom"
 import { toast } from "sonner"
 
 import { LeaveDialog, type LeaveStep } from "@/components/leave-dialog"
@@ -365,7 +366,7 @@ export default function CanvasEditor(props: EditorProps) {
   const leaving = useRef<Leaving | null>(null)
   const [leaveStep, setLeaveStep] = useState<LeaveStep | null>(null)
   const [leaveKept, setLeaveKept] = useState(false)
-  /** Shows that a click on the way out worked, before the page freezes. */
+  /** Says so at once, because preparing a large drawing freezes the page. */
   const [isLeaving, setIsLeaving] = useState(false)
   /** The last edit that may be left behind unsaved. */
   const releasedRevision = useRef(0)
@@ -1001,7 +1002,8 @@ export default function CanvasEditor(props: EditorProps) {
     if (isBackArrow) await Promise.race([savePreview(), wait(PREVIEW_WAIT_MS)])
     const startedAt = Date.now()
     if (liveScene.current && estimateSize(liveScene.current) > LARGE_DRAWING) {
-      setIsLeaving(true)
+      // Otherwise React may only show it after the freeze.
+      flushSync(() => setIsLeaving(true))
       // These would freeze the page first. Saving below replaces them.
       if (recoveryTimer.current) clearTimeout(recoveryTimer.current)
       if (timer.current) clearTimeout(timer.current)
@@ -1119,6 +1121,7 @@ export default function CanvasEditor(props: EditorProps) {
     event.stopPropagation()
     void leave(() => router.push(link.pathname + link.search + link.hash))
   }
+  const shownStatus = isLeaving ? "saving" : status
   useAnnounceAccount(userId)
   useHistoryGuard(mustHold, (go) => void leave(go))
 
@@ -1190,15 +1193,15 @@ export default function CanvasEditor(props: EditorProps) {
               role="status"
               className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"
             >
-              {status === "saving" ? (
+              {shownStatus === "saving" ? (
                 <Loader2 className="size-4 animate-spin sm:size-3" />
-              ) : status === "saved" ? (
+              ) : shownStatus === "saved" ? (
                 mode === "guest" ? (
                   <HardDrive className="size-4 sm:size-3" />
                 ) : (
                   <Cloud className="size-4 sm:size-3" />
                 )
-              ) : status === "error" || status === "conflict" ? (
+              ) : shownStatus === "error" || shownStatus === "conflict" ? (
                 <TriangleAlert className="size-4 text-destructive sm:size-3" />
               ) : (
                 <>
@@ -1208,13 +1211,13 @@ export default function CanvasEditor(props: EditorProps) {
               )}
               {/* On a phone there is only room for the icon. */}
               <span className="max-sm:sr-only">
-                {status === "saved"
+                {shownStatus === "saved"
                   ? mode === "guest"
                     ? "Saved in browser"
                     : "All changes saved"
-                  : status === "saving"
+                  : shownStatus === "saving"
                     ? "Saving…"
-                    : status === "unsaved"
+                    : shownStatus === "unsaved"
                       ? "Unsaved changes"
                       : "Not saved"}
               </span>
