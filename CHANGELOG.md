@@ -6,6 +6,16 @@
 
 - Add **Forgot password?** reset links and passwordless email sign-in links, and track verified email addresses ([#8](https://github.com/guneet-xyz/drawspace/issues/8)).
 
+## [0.6.2](https://github.com/guneet-xyz/drawspace/compare/v0.6.1...v0.6.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **editor:** stop losing edits when leaving a large drawing ([#85](https://github.com/guneet-xyz/drawspace/issues/85)) ([0689c6f](https://github.com/guneet-xyz/drawspace/commit/0689c6fafef9ed66d507529b126c3c726d33ea24))
+* **editor:** stop saving drawings that were only opened ([#76](https://github.com/guneet-xyz/drawspace/issues/76)) ([6d98a36](https://github.com/guneet-xyz/drawspace/commit/6d98a36a152aa4efbba9138a94a4122a27d92fd5))
+* **ui:** make notification text easier to read ([#74](https://github.com/guneet-xyz/drawspace/issues/74)) ([50e4195](https://github.com/guneet-xyz/drawspace/commit/50e4195a6667a15c71558119b94ca2eb63d0e558)), closes [#73](https://github.com/guneet-xyz/drawspace/issues/73)
+* **ui:** name the guest sign-up button and stop phones scrolling sideways ([#78](https://github.com/guneet-xyz/drawspace/issues/78)) ([c6f0588](https://github.com/guneet-xyz/drawspace/commit/c6f0588ad1d86c7fdcd3f4d89bce447a421293d8)), closes [#71](https://github.com/guneet-xyz/drawspace/issues/71)
+
 ## [0.6.1](https://github.com/guneet-xyz/drawspace/compare/v0.6.0...v0.6.1) (2026-12-27)
 
 
