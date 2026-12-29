@@ -622,8 +622,8 @@ export default function CanvasEditor(props: EditorProps) {
 
   return (
     <div className="h-dvh overflow-hidden bg-background">
-      <header className="flex h-[65px] items-center justify-between gap-2 border-b px-3 sm:px-5">
-        <div className="flex min-w-0 items-center gap-2 sm:gap-4">
+      <header className="flex min-h-[65px] flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-1 sm:px-5">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-4">
           <Button
             variant="ghost"
             size="icon"
@@ -638,7 +638,7 @@ export default function CanvasEditor(props: EditorProps) {
             href={mode === "saved" ? "/app" : "/"}
           />
           <span className="hidden h-6 w-px bg-border sm:block" />
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             {readOnly || mode === "shared" ? (
               <h1 className="max-w-60 truncate text-sm font-medium">{title}</h1>
             ) : (
@@ -650,7 +650,7 @@ export default function CanvasEditor(props: EditorProps) {
                   if (!title.trim()) updateTitle("Untitled drawing")
                 }}
                 maxLength={160}
-                className="h-7 w-35 border-transparent bg-transparent px-1 text-sm font-medium shadow-none hover:border-input focus:border-input sm:w-60"
+                className="h-7 w-full max-w-35 min-w-24 border-transparent bg-transparent px-1 text-sm font-medium shadow-none hover:border-input focus:border-input sm:max-w-60"
               />
             )}
             <p className="hidden px-1 text-[10px] text-muted-foreground sm:block">
@@ -662,7 +662,7 @@ export default function CanvasEditor(props: EditorProps) {
             </p>
           </div>
         </div>
-        <div className="flex items-center gap-2 sm:gap-3">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2 sm:gap-3">
           {readOnly || mode === "shared" ? (
             <Badge>
               <Eye className="size-3" />
@@ -671,7 +671,7 @@ export default function CanvasEditor(props: EditorProps) {
           ) : (
             <span
               role="status"
-              className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:flex"
+              className="flex items-center gap-1.5 text-[11px] whitespace-nowrap text-muted-foreground"
             >
               {status === "saving" ? (
                 <Loader2 className="size-3 animate-spin" />
