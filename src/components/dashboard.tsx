@@ -46,6 +46,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { WorkspaceDialog } from "@/components/workspace-dialog"
 import { api, json } from "@/lib/api-client"
+import { forgetLeft } from "@/lib/left-drawings"
 import { canEdit } from "@/lib/permissions"
 import type {
   Drawing,
@@ -749,6 +750,7 @@ export function Dashboard({
         onConfirm={async () => {
           if (deleting) {
             await api(`/drawings/${deleting.id}`, { method: "DELETE" })
+            forgetLeft((drawing) => drawing.drawingId === deleting.id)
             const nextCount = Math.max(0, drawings.length - 1)
             updatePage((prev) => ({
               ...prev,

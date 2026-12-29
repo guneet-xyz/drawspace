@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next"
 import { cookies } from "next/headers"
 
+import { HistoryListener } from "@/components/history-listener"
 import { ThemedToaster } from "@/components/themed-toaster"
 import {
   parseThemePreference,
@@ -50,6 +51,7 @@ export default function RootLayout({
       </head>
       <body>
         {children}
+        <HistoryListener />
         <ThemedToaster />
       </body>
     </html>

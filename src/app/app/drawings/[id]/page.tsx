@@ -21,6 +21,7 @@ export default async function DrawingPage({
     <EditorLoader
       mode="saved"
       drawingId={id}
+      userId={user.id}
       workspaceId={drawing.workspace_id}
       workspaceName={drawing.workspace_name}
       title={drawing.title}

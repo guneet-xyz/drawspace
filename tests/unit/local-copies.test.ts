@@ -2,11 +2,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import {
   dismissCopy,
+  isStored,
   MAX_COPIES,
   readLocal,
   readOlderCopies,
   setAsideDraft,
   storeCopy,
+  storeDraft,
   storeLocal,
 } from "../../src/lib/local-copies"
 
@@ -116,6 +118,16 @@ describe("older local copies", () => {
     expect(Object.keys(storage)).toEqual([])
   })
 
+  it("tells whether exactly this copy is stored", () => {
+    expect(isStored({ name: KEY, raw: null })).toBe(false)
+    storage[KEY] = draft("Mine")
+    expect(isStored({ name: KEY, raw: draft("Mine") })).toBe(true)
+    storage[KEY] = draft("Another tab's")
+    expect(isStored({ name: KEY, raw: draft("Mine") })).toBe(false)
+    dismissCopy({ name: KEY, raw: draft("Mine") })
+    expect(readLocal(KEY)?.title).toBe("Another tab's")
+  })
+
   it("gives the copy of a tab that keeps editing a newer name", () => {
     storage[KEY] = draft("Mine")
     const mine = setAsideDraft(KEY)
@@ -127,6 +139,26 @@ describe("older local copies", () => {
     // Nothing can remove it by its old name.
     dismissCopy({ name: mine.name, raw: newer.raw })
     expect(storage[newer.name]).toBe(draft("Mine, edited"))
+  })
+
+  it("never overwrites the draft of another tab", () => {
+    const nothing = { name: KEY, raw: null }
+    const theirs = storeDraft(KEY, draft("Theirs", 2), nothing)
+    expect(theirs.name).toBe(KEY)
+    // Its own draft is updated in place.
+    const edited = storeDraft(KEY, draft("Theirs, edited", 2), theirs)
+    expect(Object.keys(storage)).toEqual([KEY])
+
+    let mine = storeDraft(KEY, draft("Mine"), nothing)
+    mine = storeDraft(KEY, draft("Mine, edited"), mine)
+    expect(setAsideDraft(KEY, mine.raw)).toEqual(mine)
+    expect(readLocal(KEY)?.title).toBe("Theirs, edited")
+    expect(titles()).toEqual(["Mine, edited"])
+    // Each tab only clears its own.
+    dismissCopy(mine)
+    expect(Object.keys(storage)).toEqual([KEY])
+    dismissCopy(edited)
+    expect(Object.keys(storage)).toEqual([])
   })
 
   it("stays newest first when the clock goes back", () => {
@@ -282,5 +314,6 @@ describe("unusable storage", () => {
     setAsideDraft(KEY)
     expect(readLocal(KEY)).toBeNull()
     expect(titles()).toEqual([])
+    expect(isStored({ name: KEY, raw: draft("Mine") })).toBe(false)
   })
 })

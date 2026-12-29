@@ -11,6 +11,7 @@ import { ThemeMenu } from "@/components/theme-menu"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { api, json } from "@/lib/api-client"
+import { useAnnounceAccount } from "@/lib/left-drawings"
 
 export function AuthForm({
   mode,
@@ -31,6 +32,7 @@ export function AuthForm({
   const router = useRouter()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState("")
+  useAnnounceAccount(null)
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setError("")

@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { WorkspaceDialog } from "@/components/workspace-dialog"
 import { api, json } from "@/lib/api-client"
+import { announceAccount, useAnnounceAccount } from "@/lib/left-drawings"
 import type { User, Workspace } from "@/lib/types"
 import { cn, initials } from "@/lib/utils"
 
@@ -58,6 +59,7 @@ export function AppShell({
   const router = useRouter()
   const [createOpen, setCreateOpen] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  useAnnounceAccount(user.id)
   const base = workspace ? `/app?w=${workspace.id}` : "/app"
   const nav = [
     {
@@ -86,6 +88,7 @@ export function AppShell({
   async function logout() {
     try {
       await api("/auth/logout", { method: "POST", body: json({}) })
+      announceAccount(null)
       router.push("/")
       router.refresh()
     } catch (error) {
