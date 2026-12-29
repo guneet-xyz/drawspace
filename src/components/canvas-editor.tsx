@@ -139,8 +139,10 @@ type Sent = { title: string; scene: Scene | string }
 type LeftEditor = {
   /** The copy of its latest edit, if there is one. */
   draft: () => string | null
-  /** Leaves everything else to the new editor. Returns what may still arrive. */
-  takeOver: () => Sent[]
+  /** What may have arrived, or still can. */
+  sent: () => Sent[]
+  /** Leaves everything else to the new editor. */
+  takeOver: () => void
   abort: () => void
 }
 /** Editors that were left while they were still saving, by drawing. */
@@ -266,7 +268,22 @@ export default function CanvasEditor(props: EditorProps) {
       dismissCopy({ name: key, raw: local.raw })
       local = null
     }
-    const compatible = mode === "guest" || local?.version === props.version
+    const left = drawingId ? leftEditors.get(drawingId) : undefined
+    const compatible =
+      mode === "guest" ||
+      local?.version === props.version ||
+      // The server has an earlier save of ours, and this edit was made after it.
+      Boolean(
+        local &&
+        props.scene &&
+        left?.draft() === local.raw &&
+        left.sent().some((sent) =>
+          isSameDrawing(parseSent(sent), {
+            title: props.title ?? "",
+            scene: props.scene!,
+          }),
+        ),
+      )
     // Keep an incompatible recovery separate before new edits replace the draft.
     if (mode === "saved" && local && !compatible) setAsideDraft(key)
     return {
@@ -275,7 +292,9 @@ export default function CanvasEditor(props: EditorProps) {
       recovered: mode === "saved" && compatible ? local : null,
       olderCopies:
         mode === "saved" && !readOnly
-          ? readOlderCopies(key, props.version)
+          ? readOlderCopies(key, props.version).filter(
+              (copy) => !compatible || copy.name !== key,
+            )
           : [],
     }
   })
@@ -331,6 +350,7 @@ export default function CanvasEditor(props: EditorProps) {
   /** What is newer than this was edited here, not recovered from a copy. */
   const loadedRevision = useRef(initial.recovered ? 1 : 0)
   const saving = useRef<Promise<void> | null>(null)
+  const savingRevision = useRef(0)
   const sending = useRef<AbortController | null>(null)
   const sendingSince = useRef(Infinity)
   const blocked = useRef(false)
@@ -591,6 +611,7 @@ export default function CanvasEditor(props: EditorProps) {
       timer.current = null
     }
     const capturedRevision = revision.current
+    savingRevision.current = capturedRevision
     const titleSnapshot = latestTitle.current.trim()
       ? latestTitle.current
       : "Untitled drawing"
@@ -770,7 +791,8 @@ export default function CanvasEditor(props: EditorProps) {
     const left = drawingId ? leftEditors.get(drawingId) : undefined
     if (drawingId && left && left.draft() === initial.recovered?.raw) {
       leftEditors.delete(drawingId)
-      unconfirmed.current = [...unconfirmed.current, ...left.takeOver()]
+      left.takeOver()
+      unconfirmed.current = [...unconfirmed.current, ...left.sent()]
       earlierEditor.current = left
       toast.dismiss(`left:${drawingId}`)
     }
@@ -818,15 +840,21 @@ export default function CanvasEditor(props: EditorProps) {
       forgetCachedPages.current()
       if (drawingId && saving.current && !isDiscarded()) {
         leftEditor.current = {
-          draft: () => (isKeptLocally() ? storedDraft.current.raw : null),
+          draft: () =>
+            isKeptLocally() && !leftDrawing.isForgotten
+              ? storedDraft.current.raw
+              : null,
+          sent: () => unconfirmed.current,
           takeOver: () => {
             isTakenOver.current = true
-            return unconfirmed.current
           },
           abort: () => sending.current?.abort(),
         }
         leftEditors.set(drawingId, leftEditor.current)
         rememberLeft(leftDrawing)
+        // Only that save still goes on, so a later edit is lost without a copy.
+        if (savingRevision.current !== revision.current && !isKeptLocally())
+          tellNotSaved(latestTitle.current)
       }
       window.removeEventListener("beforeunload", beforeUnload)
       window.removeEventListener("pagehide", pageHide)
@@ -840,6 +868,7 @@ export default function CanvasEditor(props: EditorProps) {
     leftDrawing,
     mode,
     mustHold,
+    tellNotSaved,
   ])
   // Leaving normally saves first. This catches an edit made in the last moment,
   // before Excalidraw is gone and with it what the preview is made from.

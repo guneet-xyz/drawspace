@@ -784,10 +784,10 @@ test("an older copy never replaces an edit made while leaving", async ({
       return
     }
     // Here the second edit was never sent, so at least that is said.
-    if (end === "arrives later") await sent[0].continue()
-    else await fail(sent[0])
     const lost = page.getByText("was not saved")
     await expect(lost).toBeVisible()
+    if (end === "arrives later") await sent[0].continue()
+    else await fail(sent[0])
     await page.waitForTimeout(3000)
     await expect(lost).toBeVisible()
     await page.getByLabel("Drawing title").fill("Third")
@@ -872,16 +872,34 @@ test("leaving a large drawing shows something before the page freezes", async ({
 test("opening a drawing again while it is still being saved loses nothing", async ({
   page,
 }) => {
-  for (const order of ["old save first", "new save first"]) {
+  for (const order of ["old save first", "new save first", "no answer yet"]) {
     const drawing = await create(page, scene([box("box")]))
     await visit(page, drawing)
     await select(page)
     const sent = await holdFirstSave(page, drawing)
     await edit(page)
+    if (order === "no answer yet") {
+      // The server has it, but a second edit is only here.
+      await expect.poll(() => sent.length).toBe(1)
+      const { title } = drawing
+      await page.getByLabel("Drawing title").fill(`Second ${title}`)
+      const arrived = await page.request.patch(`/api/drawings/${drawing.id}`, {
+        headers,
+        data: sent[0].request().postDataJSON(),
+      })
+      expect(arrived.status()).toBe(200)
+    }
     await logo(page)
     await onDashboard(page)
     await openAgain(page, drawing)
     await expect(page.getByText("Recovered your unsaved changes")).toBeVisible()
+    if (order === "no answer yet") {
+      await expect(page.getByText(OLDER_COPY)).toHaveCount(0)
+      await expect(page.getByLabel("Drawing title")).toHaveValue(/^Second/)
+      await expect
+        .poll(() => stored(page, drawing))
+        .toMatchObject({ version: 3, moved: true })
+    }
     if (order === "old save first") {
       await sent[0].continue()
       await expect
