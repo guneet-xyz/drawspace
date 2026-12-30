@@ -4,6 +4,8 @@ import {
   buildRecoveryPayload,
   buildSavePayload,
   computeSceneFingerprint,
+  fingerprintDrawing,
+  isSameDrawing,
   rememberOpenedScene,
 } from "../../src/lib/canvas-sync"
 import {
@@ -459,5 +461,47 @@ describe("buildSavePayload", () => {
     })
     const validated = saveSchema.safeParse(JSON.parse(raw))
     expect(validated.success).toBe(true)
+  })
+})
+
+describe("isSameDrawing", () => {
+  const drawing = (change: Record<string, unknown> = {}, title = "Plan") => ({
+    title,
+    scene: {
+      elements: [{ id: "a", x: 1, groupIds: [] }],
+      appState: { viewBackgroundColor: "#ffffff", gridSize: 20 },
+      files: { "file-1": SAMPLE_FILE },
+      ...change,
+    },
+  })
+
+  it("recognises our own save, however the server wrote it down", () => {
+    const stored = drawing(
+      {
+        elements: [{ groupIds: [], x: 1, id: "a" }],
+        appState: { gridSize: 20, viewBackgroundColor: "#ffffff" },
+        files: { "file-1": { ...SAMPLE_FILE, lastRetrieved: 1800000000000 } },
+      },
+      "Plan ",
+    )
+    expect(isSameDrawing(drawing(), stored)).toBe(true)
+    expect(fingerprintDrawing(drawing())).toBe(fingerprintDrawing(stored))
+  })
+
+  it.each([
+    ["title", drawing({}, "Other")],
+    ["shape", drawing({ elements: [{ id: "a", x: 2, groupIds: [] }] })],
+    ["missing shape", drawing({ elements: [] })],
+    ["background", drawing({ appState: { viewBackgroundColor: "#000000" } })],
+    ["missing image", drawing({ files: {} })],
+    [
+      "image",
+      drawing({
+        files: { "file-1": { ...SAMPLE_FILE, dataURL: "data:image/png,x" } },
+      }),
+    ],
+  ])("notices another %s", (_, other) => {
+    expect(isSameDrawing(drawing(), other)).toBe(false)
+    expect(isSameDrawing(other, drawing())).toBe(false)
   })
 })

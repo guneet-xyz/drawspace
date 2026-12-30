@@ -1,3 +1,5 @@
+import type { Scene } from "@/lib/types"
+
 export const RECOVERY_DEBOUNCE_MS = 600
 export const AUTOSAVE_DEBOUNCE_MS = 1200
 
@@ -229,4 +231,56 @@ export function buildSavePayload(input: {
     throw new Error("Scene JSON must not be empty")
   }
   return `{"scene":${input.sceneJson},"title":${JSON.stringify(input.title)},"version":${JSON.stringify(input.version)},"thumbnail":${JSON.stringify(input.thumbnail)}}`
+}
+
+function sameJson(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (typeof a !== "object" || typeof b !== "object" || !a || !b) return false
+  if (Array.isArray(a) !== Array.isArray(b)) return false
+  const [x, y] = [a as Record<string, unknown>, b as Record<string, unknown>]
+  const keys = Object.keys(x)
+  return (
+    keys.length === Object.keys(y).length &&
+    keys.every((key) => key in y && sameJson(x[key], y[key]))
+  )
+}
+
+type Drawing = { title: string; scene: Scene }
+
+const describeFiles = ({ scene }: Drawing) =>
+  Object.fromEntries(
+    Object.entries(scene.files).map(([key, file]) => [
+      key,
+      (file as FingerprintFile).dataURL,
+    ]),
+  )
+
+/** The same for copies that `isSameDrawing` finds the same. */
+export function fingerprintDrawing(drawing: Drawing): string {
+  const { elements, appState } = drawing.scene
+  const text = JSON.stringify(
+    [drawing.title.trim(), elements, appState, describeFiles(drawing)],
+    (_, value) =>
+      value && typeof value === "object" && !Array.isArray(value)
+        ? Object.fromEntries(
+            Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)),
+          )
+        : value,
+  )
+  return [5381, 52711]
+    .map((seed) => (hashString(seed, text) >>> 0).toString(36))
+    .join("-")
+}
+
+/**
+ * Whether two copies of a drawing are the same. Tells a save that arrived
+ * without us hearing back from someone else's change.
+ */
+export function isSameDrawing(a: Drawing, b: Drawing): boolean {
+  return (
+    a.title.trim() === b.title.trim() &&
+    sameJson(a.scene.elements, b.scene.elements) &&
+    sameJson(a.scene.appState, b.scene.appState) &&
+    sameJson(describeFiles(a), describeFiles(b))
+  )
 }

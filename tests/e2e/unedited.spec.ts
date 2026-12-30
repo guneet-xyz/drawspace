@@ -905,6 +905,51 @@ test("waiting copies never push out newer work", async ({ page }) => {
   expect(await localCopies(page, id)).toEqual(["Copy 6", "Copy 7", "Copy 8"])
 })
 
+test("an outdated tab leaves the unsaved draft of a closed one alone", async ({
+  page,
+  context,
+}) => {
+  test.setTimeout(120000)
+  const { workspaceId } = await signUp(page)
+  const id = await create(page, workspaceId, "Shared", scene([box("box")]))
+  const outdated = await context.newPage()
+  for (const tab of [page, outdated])
+    tab.on("dialog", (dialog) => void dialog.accept())
+  await open(outdated, id)
+  await outdated.waitForTimeout(QUIET_MS)
+  const newer = await page.request.patch(`/api/drawings/${id}`, {
+    headers,
+    data: { version: 1, title: "Newer" },
+  })
+  expect(newer.status()).toBe(200)
+
+  const closing = await context.newPage()
+  await open(closing, id)
+  await closing.route(`**/api/drawings/${id}`, (route) =>
+    route.request().method() === "PATCH" ? route.abort() : route.continue(),
+  )
+  await closing.getByLabel("Drawing title").fill("Only in this browser")
+  await expect(closing.getByText("Your changes are not saved")).toBeVisible()
+  await closing.close()
+
+  await outdated.bringToFront()
+  await outdated.getByLabel("Drawing title").fill("Outdated")
+  await expect(outdated.getByText("Another version was saved")).toBeVisible()
+  await outdated.getByLabel("Drawing title").fill("Outdated, edited")
+  await expect
+    .poll(() => localCopies(outdated, id))
+    .toEqual(["Only in this browser", "Outdated, edited"])
+  await outdated.close()
+
+  // The one that still fits is recovered, and the other one is offered.
+  await open(page, id)
+  await expect
+    .poll(async () => (await stored(page, id)).title, { timeout: 20000 })
+    .toBe("Only in this browser")
+  await expect(page.getByText(OLDER_COPY)).toBeVisible()
+  expect(await localCopies(page, id)).toEqual(["Outdated, edited"])
+})
+
 test("many outdated tabs leave room for newer work", async ({
   page,
   context,
@@ -1114,8 +1159,10 @@ test("a preview request that never gets an answer keeps nobody waiting", async (
   await expect.poll(() => unanswered).toBe(asked + 2)
   await drag(page, await centre(page), { x: 60, y: 40 })
   await back(page)
-  await expect.poll(() => dialogs.length).toBe(1)
-  expect(dialogs[0]).toContain("not saved to the server")
+  await expect(
+    page.getByRole("dialog", { name: "Your latest changes are not saved" }),
+  ).toBeVisible()
+  await page.getByRole("button", { name: "Stay" }).click()
   await expect(page).toHaveURL(new RegExp(other))
   await page.unroute(`**/api/drawings/${other}`)
   await back(page)

@@ -1,8 +1,13 @@
 import type { Scene } from "@/lib/types"
 import { sceneSchema } from "@/lib/validation"
 
-export type LocalDrawing = { scene: Scene; title: string; version: number }
 /** `raw` is exactly what is stored, to tell it from what may replace it. */
+export type LocalDrawing = {
+  scene: Scene
+  title: string
+  version: number
+  raw: string
+}
 type StoredCopy = { name: string; raw: string }
 type MaybeStored = { name: string; raw: string | null }
 export type OlderCopy = LocalDrawing & StoredCopy
@@ -24,6 +29,7 @@ function parseLocal(raw: string | null): LocalDrawing | null {
       scene: parsed.data,
       title: data.title,
       version: Number(data.version) || 1,
+      raw,
     }
   } catch {
     return null
@@ -173,6 +179,22 @@ export function setAsideDraft(
   return { name: key, raw: draft }
 }
 
+/**
+ * Stores a tab's unsaved work. If another tab has left a draft under the shared
+ * name since, this one gets a name of its own. Throws if there is no room.
+ */
+export function storeDraft(
+  key: string,
+  raw: string,
+  old: MaybeStored,
+): StoredCopy {
+  const isShared = old.name === key
+  if (!isShared || ![null, old.raw].includes(localStorage.getItem(key)))
+    return storeCopy(key, raw, old)
+  storeLocal(key, raw)
+  return { name: key, raw }
+}
+
 /** Copies that were neither dismissed nor recovered, newest first. */
 export function readOlderCopies(key: string, version?: number): OlderCopy[] {
   try {
@@ -181,22 +203,55 @@ export function readOlderCopies(key: string, version?: number): OlderCopy[] {
       const copy = parseLocal(raw)
       // The draft itself only counts if it could not be set aside.
       if (!raw || !copy || (name === key && copy.version === version)) return []
-      return [{ ...copy, name, raw }]
+      return [{ ...copy, name }]
     })
   } catch {
     return []
   }
 }
 
+/** Whether exactly this is stored, and not something that has replaced it. */
+export function isStored({ name, raw }: MaybeStored) {
+  try {
+    return raw !== null && localStorage.getItem(name) === raw
+  } catch {
+    return false
+  }
+}
+
 /** Removes exactly this copy, not one that has replaced it since. */
 export function dismissCopy(copy: MaybeStored) {
+  if (!isStored(copy)) return false
   try {
-    if (copy.raw === null || localStorage.getItem(copy.name) !== copy.raw)
-      return false
     localStorage.removeItem(copy.name)
     return true
   } catch {
     /* optional recovery storage */
     return false
+  }
+}
+
+const discardedName = (drawingId: string) => `drawspace:discarded:${drawingId}`
+
+/**
+ * Fingerprints of saves that someone chose to leave without, but that may still
+ * arrive. In the session storage, which has room when the local storage is full.
+ */
+export function readDiscarded(drawingId: string): string[] {
+  try {
+    const raw = sessionStorage.getItem(discardedName(drawingId))
+    return raw ? raw.split(",") : []
+  } catch {
+    return []
+  }
+}
+
+export function storeDiscarded(drawingId: string, fingerprints: string[]) {
+  try {
+    if (fingerprints.length)
+      sessionStorage.setItem(discardedName(drawingId), fingerprints.join())
+    else sessionStorage.removeItem(discardedName(drawingId))
+  } catch {
+    /* only prevents a false conflict */
   }
 }

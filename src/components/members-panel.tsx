@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { api, json } from "@/lib/api-client"
+import { forgetLeft } from "@/lib/left-drawings"
 import { canManage, canManageMember } from "@/lib/permissions"
 import type { Member, Role, User, Workspace } from "@/lib/types"
 import { initials } from "@/lib/utils"
@@ -282,6 +283,7 @@ export function MembersPanel({
         label="Delete workspace"
         onConfirm={async () => {
           await api(`/workspaces/${workspace.id}`, { method: "DELETE" })
+          forgetLeft((drawing) => drawing.workspaceId === workspace.id)
           router.push("/app")
           router.refresh()
           toast.success("Workspace deleted")
