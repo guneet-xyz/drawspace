@@ -196,3 +196,55 @@ test("long names stay inside the phone menu and dialogs", async ({ page }) => {
   ).toBeVisible()
   expect(await tooWide()).toEqual([])
 })
+
+test("editor header controls stay reachable at 200% text size", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 844 })
+  await open(page, "/guest")
+  // Browser text-size settings scale rem-based text; 32px root = 200%.
+  await page.addStyleTag({ content: "html { font-size: 32px; }" })
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve)),
+      ),
+  )
+  expect(await cutOff(page)).toEqual([])
+  const back = page.getByRole("button", { name: "Back to drawings" })
+  await expect(back).toBeVisible()
+  await expect(page.locator('header [role="status"]')).toBeVisible()
+  // No two header controls overlap each other.
+  const overlaps = await page.evaluate(() => {
+    const boxes = [
+      ...document.querySelectorAll("header a, header button, header input"),
+    ]
+      .filter((element) => element.checkVisibility())
+      .map((element) => ({ element, rect: element.getBoundingClientRect() }))
+    const found: string[] = []
+    for (let i = 0; i < boxes.length; i++)
+      for (let j = i + 1; j < boxes.length; j++) {
+        const a = boxes[i].rect
+        const b = boxes[j].rect
+        // Nested controls (a link wrapping its button) legitimately share a box.
+        if (
+          boxes[i].element.contains(boxes[j].element) ||
+          boxes[j].element.contains(boxes[i].element)
+        )
+          continue
+        if (
+          a.left < b.right - 1 &&
+          b.left < a.right - 1 &&
+          a.top < b.bottom - 1 &&
+          b.top < a.bottom - 1
+        )
+          found.push(
+            `${boxes[i].element.outerHTML.slice(0, 60)} <> ${boxes[j].element.outerHTML.slice(0, 60)}`,
+          )
+      }
+    return found
+  })
+  expect(overlaps).toEqual([])
+  await back.click()
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible()
+})

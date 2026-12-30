@@ -1139,7 +1139,7 @@ export default function CanvasEditor(props: EditorProps) {
         pressed.current = null
       }}
     >
-      <header className="relative flex h-[65px] items-center justify-between gap-2 border-b px-3 sm:px-5">
+      <header className="relative flex min-h-[65px] flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b px-3 py-1 sm:px-5">
         {isLeaving && (
           <div className="absolute inset-x-0 -bottom-px h-0.5 animate-pulse bg-primary" />
         )}
@@ -1170,7 +1170,7 @@ export default function CanvasEditor(props: EditorProps) {
                   if (!title.trim()) updateTitle("Untitled drawing")
                 }}
                 maxLength={160}
-                className="h-7 max-w-35 border-transparent bg-transparent px-1 text-sm font-medium text-ellipsis shadow-none hover:border-input focus:border-input sm:max-w-60"
+                className="h-7 w-full max-w-35 min-w-24 border-transparent bg-transparent px-1 text-sm font-medium text-ellipsis shadow-none hover:border-input focus:border-input sm:max-w-60"
               />
             )}
             <p className="hidden px-1 text-[10px] text-muted-foreground sm:block">
@@ -1182,7 +1182,7 @@ export default function CanvasEditor(props: EditorProps) {
             </p>
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2 sm:gap-3">
           {readOnly || mode === "shared" ? (
             <Badge>
               <Eye className="size-3" />
@@ -1191,7 +1191,7 @@ export default function CanvasEditor(props: EditorProps) {
           ) : (
             <span
               role="status"
-              className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground"
+              className="flex shrink-0 items-center gap-1.5 text-[11px] whitespace-nowrap text-muted-foreground"
             >
               {shownStatus === "saving" ? (
                 <Loader2 className="size-4 animate-spin sm:size-3" />
